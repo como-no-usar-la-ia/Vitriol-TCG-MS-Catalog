@@ -1,0 +1,166 @@
+"""Pytest fixtures for Catalog Service tests."""
+
+import uuid
+from datetime import date
+from typing import AsyncGenerator
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+
+from catalog_service.adapters.base import CatalogCardData
+from catalog_service.db.models import Base, Game, CatalogItem
+
+
+# Sample card data for testing
+@pytest.fixture
+def sample_scryfall_card() -> dict:
+    """Sample Scryfall API response for a card."""
+    return {
+        "id": "f0e8a0d7-4c47-4c3e-8c1e-1c5a5a5a5a5a",
+        "oracle_id": "0e8a0d7f-4c47-4c3e-8c1e-1c5a5a5a5a5a",
+        "name": "Lightning Bolt",
+        "set": "m10",
+        "set_name": "Magic 2010",
+        "collector_number": "146",
+        "rarity": "common",
+        "type_line": "Instant",
+        "oracle_text": "Lightning Bolt deals 3 damage to any target.",
+        "mana_cost": "{R}",
+        "cmc": 1.0,
+        "colors": ["R"],
+        "color_identity": ["R"],
+        "keywords": [],
+        "layout": "normal",
+        "released_at": "2009-07-17",
+        "reprint": False,
+        "digital": False,
+        "image_uris": {
+            "small": "https://example.com/small.jpg",
+            "normal": "https://example.com/normal.jpg",
+            "large": "https://example.com/large.jpg",
+        },
+        "prices": {"usd": "1.50"},
+        "artist": "Christopher Moeller",
+    }
+
+
+@pytest.fixture
+def sample_double_faced_card() -> dict:
+    """Sample Scryfall API response for a double-faced card."""
+    return {
+        "id": "a1b2c3d4-5e6f-7890-abcd-ef1234567890",
+        "oracle_id": "11111111-2222-3333-4444-555555555555",
+        "name": "Delver of Secrets // Insectile Aberration",
+        "set": "isd",
+        "set_name": "Innistrad",
+        "collector_number": "51",
+        "rarity": "common",
+        "layout": "transform",
+        "cmc": 1.0,
+        "colors": ["U"],
+        "color_identity": ["U"],
+        "keywords": ["Transform"],
+        "released_at": "2011-09-30",
+        "reprint": False,
+        "digital": False,
+        "card_faces": [
+            {
+                "name": "Delver of Secrets",
+                "type_line": "Creature — Human Wizard",
+                "oracle_text": "At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If an instant or sorcery card is revealed this way, transform Delver of Secrets.",
+                "mana_cost": "{U}",
+                "oracle_id": "face-oracle-1",
+                "image_uris": {
+                    "small": "https://example.com/delver_small.jpg",
+                    "normal": "https://example.com/delver_normal.jpg",
+                    "large": "https://example.com/delver_large.jpg",
+                },
+            },
+            {
+                "name": "Insectile Aberration",
+                "type_line": "Creature — Human Insect",
+                "oracle_text": "Flying",
+                "mana_cost": "",
+                "oracle_id": "face-oracle-2",
+                "image_uris": {
+                    "small": "https://example.com/aberration_small.jpg",
+                    "normal": "https://example.com/aberration_normal.jpg",
+                    "large": "https://example.com/aberration_large.jpg",
+                },
+            },
+        ],
+    }
+
+
+@pytest.fixture
+def sample_catalog_card_data() -> CatalogCardData:
+    """Sample normalized card data."""
+    return CatalogCardData(
+        game_id="mtg",
+        canonical_name="Lightning Bolt",
+        set_code="m10",
+        collector_number="146",
+        rarity="common",
+        type_line="Instant",
+        oracle_text="Lightning Bolt deals 3 damage to any target.",
+        mana_cost="{R}",
+        cmc=1.0,
+        image_uri="https://example.com/large.jpg",
+        image_uri_small="https://example.com/small.jpg",
+        released_at="2009-07-17",
+        is_reprint=False,
+        is_digital=False,
+        attributes={
+            "colors": ["R"],
+            "color_identity": ["R"],
+            "layout": "normal",
+        },
+        external_ids={
+            "scryfall": "f0e8a0d7-4c47-4c3e-8c1e-1c5a5a5a5a5a",
+            "scryfall_oracle": "0e8a0d7f-4c47-4c3e-8c1e-1c5a5a5a5a5a",
+        },
+    )
+
+
+@pytest.fixture
+def mock_scryfall_client() -> MagicMock:
+    """Mock ScryfallClient for unit tests."""
+    client = MagicMock()
+    client.get_bulk_data_types = AsyncMock(return_value={
+        "data": [
+            {
+                "type": "default_cards",
+                "download_uri": "https://example.com/bulk.json",
+            }
+        ]
+    })
+    client.download_bulk_data = AsyncMock(return_value=[])
+    client.search_cards = AsyncMock(return_value=[])
+    client.close = AsyncMock()
+    return client
+
+
+@pytest.fixture
+def sample_game_id() -> uuid.UUID:
+    """Sample game UUID for testing."""
+    return uuid.UUID("12345678-1234-1234-1234-123456789012")
+
+
+@pytest.fixture
+def sample_tenant_id() -> uuid.UUID:
+    """Sample tenant UUID for testing."""
+    return uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+
+
+@pytest.fixture
+def mock_db_session() -> MagicMock:
+    """Mock database session for unit tests."""
+    session = MagicMock(spec=AsyncSession)
+    session.execute = AsyncMock()
+    session.add = MagicMock()
+    session.flush = AsyncMock()
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    return session

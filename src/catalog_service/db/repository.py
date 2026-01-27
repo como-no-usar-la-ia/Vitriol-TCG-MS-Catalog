@@ -1,0 +1,236 @@
+"""Repository for catalog CRUD operations."""
+
+import logging
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from catalog_service.adapters.base import CatalogCardData
+from catalog_service.db.models import CatalogItem, CatalogItemExternalId, utc_now
+
+logger = logging.getLogger(__name__)
+
+
+class CatalogRepository:
+    """Repository for catalog item operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, item_id: UUID) -> CatalogItem | None:
+        """Get a catalog item by ID."""
+        stmt = select(CatalogItem).where(CatalogItem.id == item_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_external_id(self, source: str, external_id: str) -> CatalogItem | None:
+        """Get a catalog item by external ID (e.g., Scryfall ID)."""
+        stmt = (
+            select(CatalogItem)
+            .join(CatalogItemExternalId)
+            .where(
+                CatalogItemExternalId.source == source,
+                CatalogItemExternalId.external_id == external_id,
+            )
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def find_by_set_collector(
+        self, game_id: UUID, set_code: str, collector_number: str
+    ) -> CatalogItem | None:
+        """Find a catalog item by set code and collector number."""
+        stmt = select(CatalogItem).where(
+            CatalogItem.game_id == game_id,
+            CatalogItem.set_code == set_code.lower(),
+            CatalogItem.collector_number == collector_number,
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def search_by_name(self, game_id: UUID, name: str, limit: int = 10) -> list[CatalogItem]:
+        """Search catalog items by name (using pg_trgm fuzzy matching)."""
+        # Use pg_trgm similarity search
+        stmt = (
+            select(CatalogItem)
+            .where(CatalogItem.game_id == game_id)
+            .where(CatalogItem.canonical_name.op("%>")(name))  # pg_trgm similarity operator
+            .order_by(CatalogItem.canonical_name.op("<->>")(name))  # pg_trgm distance
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def upsert_card(
+        self,
+        game_id: UUID,
+        card_data: CatalogCardData,
+    ) -> tuple[CatalogItem, bool]:
+        """Insert or update a catalog item.
+
+        Args:
+            game_id: UUID of the game (MTG, Pokémon, etc.)
+            card_data: Normalized card data from adapter
+
+        Returns:
+            Tuple of (CatalogItem, created: bool)
+        """
+        # First, try to find existing by external ID or set+collector
+        existing = None
+
+        # Check external IDs if available
+        if "scryfall" in card_data.external_ids:
+            existing = await self.get_by_external_id(
+                "scryfall", card_data.external_ids["scryfall"]
+            )
+
+        # Fallback to set+collector lookup
+        if not existing:
+            existing = await self.find_by_set_collector(
+                game_id, card_data.set_code, card_data.collector_number
+            )
+
+        if existing:
+            # Update existing item
+            await self._update_item(existing, card_data)
+            return existing, False
+        else:
+            # Create new item
+            new_item = await self._create_item(game_id, card_data)
+            return new_item, True
+
+    async def _create_item(
+        self, game_id: UUID, card_data: CatalogCardData
+    ) -> CatalogItem:
+        """Create a new catalog item with external IDs."""
+        item = CatalogItem(
+            game_id=game_id,
+            canonical_name=card_data.canonical_name,
+            set_code=card_data.set_code.lower(),
+            collector_number=card_data.collector_number,
+            rarity=card_data.rarity,
+            type_line=card_data.type_line,
+            oracle_text=card_data.oracle_text,
+            mana_cost=card_data.mana_cost,
+            cmc=float(card_data.cmc) if card_data.cmc is not None else None,
+            attributes=card_data.attributes,
+            image_uri=card_data.image_uri,
+            image_uri_small=card_data.image_uri_small,
+            released_at=card_data.released_at,
+            is_reprint=card_data.is_reprint,
+            is_digital=card_data.is_digital,
+        )
+
+        self._session.add(item)
+
+        # Flush to get the ID before creating external IDs
+        await self._session.flush()
+
+        # Create external IDs
+        for source, external_id in card_data.external_ids.items():
+            external_id_obj = CatalogItemExternalId(
+                catalog_item_id=item.id,
+                source=source,
+                external_id=external_id,
+            )
+            self._session.add(external_id_obj)
+
+        logger.info(
+            f"Created catalog item: {card_data.canonical_name} ({card_data.set_code}) #{card_data.collector_number}"
+        )
+
+        return item
+
+    async def _update_item(
+        self, item: CatalogItem, card_data: CatalogCardData
+    ) -> None:
+        """Update an existing catalog item."""
+        item.canonical_name = card_data.canonical_name
+        item.set_code = card_data.set_code.lower()
+        item.collector_number = card_data.collector_number
+        item.rarity = card_data.rarity
+        item.type_line = card_data.type_line
+        item.oracle_text = card_data.oracle_text
+        item.mana_cost = card_data.mana_cost
+        item.cmc = float(card_data.cmc) if card_data.cmc is not None else None
+        item.attributes = card_data.attributes
+        item.image_uri = card_data.image_uri
+        item.image_uri_small = card_data.image_uri_small
+        item.released_at = card_data.released_at
+        item.is_reprint = card_data.is_reprint
+        item.is_digital = card_data.is_digital
+        item.updated_at = utc_now()
+
+        # Update external IDs - add new ones, don't delete existing
+        existing_sources = {
+            eid.source: eid.external_id for eid in item.external_ids
+        }
+
+        for source, external_id in card_data.external_ids.items():
+            if source not in existing_sources or existing_sources[source] != external_id:
+                # Check if we need to update or insert
+                found = False
+                for eid in item.external_ids:
+                    if eid.source == source:
+                        eid.external_id = external_id
+                        found = True
+                        break
+
+                if not found:
+                    new_eid = CatalogItemExternalId(
+                        catalog_item_id=item.id,
+                        source=source,
+                        external_id=external_id,
+                    )
+                    self._session.add(new_eid)
+
+        logger.info(
+            f"Updated catalog item: {card_data.canonical_name} ({card_data.set_code}) #{card_data.collector_number}"
+        )
+
+    async def bulk_upsert(
+        self,
+        game_id: UUID,
+        cards: list[CatalogCardData],
+        batch_size: int = 1000,
+    ) -> dict[str, int]:
+        """Bulk insert/update catalog items.
+
+        Args:
+            game_id: UUID of the game
+            cards: List of normalized card data
+            batch_size: Commit batch size
+
+        Returns:
+            Dict with 'created' and 'updated' counts
+        """
+        stats = {"created": 0, "updated": 0, "errors": 0}
+
+        for i, card_data in enumerate(cards):
+            try:
+                item, created = await self.upsert_card(game_id, card_data)
+                if created:
+                    stats["created"] += 1
+                else:
+                    stats["updated"] += 1
+
+                # Commit periodically
+                if (i + 1) % batch_size == 0:
+                    await self._session.commit()
+                    logger.info(f"Processed {i + 1}/{len(cards)} cards")
+
+            except Exception as e:
+                logger.error(f"Error upserting card {card_data.canonical_name}: {e}")
+                stats["errors"] += 1
+
+        # Final commit
+        await self._session.commit()
+
+        return stats
+
+    async def delete_by_game(self, game_id: UUID) -> int:
+        """Delete all catalog items for a game."""
+        stmt = delete(CatalogItem).where(CatalogItem.game_id == game_id)
+        result = await self._session.execute(stmt)
+        return result.rowcount
