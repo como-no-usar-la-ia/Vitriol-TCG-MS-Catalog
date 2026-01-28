@@ -1,6 +1,8 @@
 """Configuration for Catalog Service."""
 
+import socket
 from functools import lru_cache
+from uuid import uuid4
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,6 +36,13 @@ class Settings(BaseSettings):
     # Import settings
     import_batch_size: int = 1000
     import_request_timeout_ms: int = 30000  # Scryfall recommends 50-75ms delay
+
+    def get_nats_client_id(self) -> str:
+        """Get NATS client ID, generating if not set."""
+        if self.nats_client_id is None:
+            hostname = socket.gethostname()
+            return f"catalog-service-{hostname}-{uuid4().hex[:8]}"
+        return self.nats_client_id
 
 
 @lru_cache

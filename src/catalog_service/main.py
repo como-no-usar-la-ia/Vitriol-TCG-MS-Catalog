@@ -188,5 +188,98 @@ def search(query: str, set_code: str | None):
     asyncio.run(do_search())
 
 
+@cli.command("consumer")
+def run_consumer():
+    """Run the NATS event consumer."""
+
+    async def start_consumer():
+        from catalog_service.nats.client import get_nats_service, close_nats_service
+        from catalog_service.nats.consumer import IngestAcceptedConsumer
+        from catalog_service.nats.handlers import IngestAcceptedHandler
+        from catalog_service.services.resolution import CardResolutionService
+
+        # Initialize NATS
+        nats_service = await get_nats_service()
+
+        # Create resolution service factory
+        def resolution_factory(session):
+            return CardResolutionService(session)
+
+        # Create handler
+        handler = IngestAcceptedHandler(
+            session_factory=get_db_session,
+            resolution_service_factory=resolution_factory,
+        )
+
+        # Create and start consumer
+        consumer = IngestAcceptedConsumer(
+            js=nats_service.jetstream,
+            handler=handler,
+        )
+
+        try:
+            await consumer.start()
+        except KeyboardInterrupt:
+            logger.info("Received interrupt, shutting down...")
+            await consumer.stop()
+            await close_nats_service()
+
+    asyncio.run(start_consumer())
+
+
+@cli.command("outbox-relay")
+def run_outbox_relay():
+    """Run the outbox relay to publish events to NATS."""
+
+    async def start_relay():
+        from catalog_service.nats.client import get_nats_service, close_nats_service
+        from catalog_service.nats.publisher import OutboxRelay
+
+        # Initialize NATS
+        nats_service = await get_nats_service()
+
+        # Create and start relay
+        relay = OutboxRelay(
+            js=nats_service.jetstream,
+            session_factory=get_db_session,
+        )
+
+        try:
+            await relay.start()
+        except KeyboardInterrupt:
+            logger.info("Received interrupt, shutting down...")
+            await relay.stop()
+            await close_nats_service()
+
+    asyncio.run(start_relay())
+
+
+@cli.command("dlq-consumer")
+def run_dlq_consumer():
+    """Run the DLQ consumer to monitor failed messages."""
+
+    async def start_dlq_consumer():
+        from catalog_service.nats.client import get_nats_service, close_nats_service
+        from catalog_service.nats.dlq_consumer import DLQConsumer
+
+        # Initialize NATS
+        nats_service = await get_nats_service()
+
+        # Create and start DLQ consumer
+        dlq_consumer = DLQConsumer(
+            js=nats_service.jetstream,
+            session_factory=get_db_session,
+        )
+
+        try:
+            await dlq_consumer.start()
+        except KeyboardInterrupt:
+            logger.info("Received interrupt, shutting down...")
+            await dlq_consumer.stop()
+            await close_nats_service()
+
+    asyncio.run(start_dlq_consumer())
+
+
 if __name__ == "__main__":
     cli()

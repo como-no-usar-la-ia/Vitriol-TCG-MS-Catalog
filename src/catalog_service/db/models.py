@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -160,3 +160,48 @@ class CatalogEmbedding(Base):
 
     # Relationships
     catalog_item: Mapped["CatalogItem"] = relationship("CatalogItem", back_populates="embedding")
+
+
+class IngestionItem(Base):
+    """Ingestion item table - individual cards being processed.
+
+    Maps to: ingestion_item
+
+    Note: This model is read-only for Catalog Service.
+    The Ingest Service owns this table.
+    """
+
+    __tablename__ = "ingestion_item"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    ingestion_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ingestion.id", ondelete="CASCADE"), nullable=False
+    )
+    item_index: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # Input
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    # 'metadata' is reserved in SQLAlchemy, use 'meta' mapped to 'metadata' column
+    meta: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
+
+    # Resolution result
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    catalog_item_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("catalog_item.id")
+    )
+
+    # For ambiguous matches
+    candidates: Mapped[list] = mapped_column(JSONB, default=list)
+    resolution_reason: Mapped[str | None] = mapped_column(String(50))
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Unique constraint
+    __table_args__ = (
+        UniqueConstraint("ingestion_id", "item_index", name="uq_ingestion_item"),
+    )
