@@ -541,6 +541,89 @@ Verificar la tabla `processed_event`:
 psql -c "SELECT * FROM processed_event WHERE consumer_name = 'catalog-service' ORDER BY processed_at DESC LIMIT 10;"
 ```
 
+### El consumer consume 100% de CPU
+
+**Síntoma:** El proceso del consumer consume el 100% de CPU incluso en idle.
+
+**Causa:** Tight loop en el bucle de procesamiento de mensajes (corregido en v1.0).
+
+**Verificación:**
+```bash
+# Revisar el código del consumer
+grep -A 5 "for msg in messages" src/catalog_service/nats/consumer.py
+grep -A 5 "for msg in messages" src/catalog_service/nats/dlq_consumer.py
+```
+
+**Solución aplicada (v1.0):** Pausas estratégicas después de procesar mensajes:
+```python
+# Consumer principal
+for msg in messages:
+    if not self._running:
+        break
+    await self._process_message(msg)
+if messages:
+    await asyncio.sleep(0.05)  # <- Evita tight loop
+```
+
+## Optimizaciones de CPU y Memoria
+
+### Consumer y DLQ Consumer
+
+Para evitar "tight loops" que consumen el 100% de CPU, los consumidores implementan pausas estratégicas:
+
+**Configuración (desde v1.0):**
+- Pausa de 0.05s después de procesar mensajes
+- Pausa de 0.1s cuando no hay mensajes (timeout)
+- Verificación de `_running` antes de procesar cada mensaje
+- Verificación de `_running` en el handler del DLQ consumer
+
+### Outbox Relay
+
+El outbox relay implementa:
+- **Commits por chunk:** Commits periódicos cada 50 items para evitar pérdida de progreso
+- **Pausas estratégicas:** 0.01s entre batches, 5s cuando no hay eventos
+- **move_to_poison con LIMIT:** Respeta el parámetro limit para evitar locks largos
+
+### Handler con Backpressure
+
+El handler de ingesta implementa:
+- **Bounded queue:** Máximo 100 items en memoria
+- **Workers con timeout:** 5 segundos de timeout en queue.get()
+- **Shutdown event:** Señal explícita para cancelación
+- **Chunk-based commits:** Commits cada 50 items + commit final
+
+**Ver más:** [Plan de correcciones](10_PLAN_CORRECCIONES.md)
+
+## Tests
+
+### Ejecutar tests NATS
+
+```bash
+cd microservices/catalog
+pytest tests/test_nats*.py -v
+```
+
+**Resultado esperado:** 21/21 tests pasando ✅
+
+```
+tests/test_nats_consumer.py::test_consumer_stops_immediately - PASSED
+tests/test_nats_consumer.py::test_consumer_fetch_empty_batch - PASSED
+tests/test_nats_dlq.py::test_dlq_consumer_stops_respectfully - PASSED
+tests/test_nats_handler.py::test_handler_is_idempotent - PASSED
+tests/test_nats_publisher.py::test_outbox_relay_stops - PASSED
+... (21 total)
+```
+
+### Tests de integración (requieren NATS corriendo)
+
+```bash
+# Iniciar NATS
+cd infra && docker compose up -d nats
+
+# Ejecutar tests de integración
+pytest tests/test_nats*.py -v
+```
+
 ## Referencias
 
 - [Documentación de implementación](07_NATS_IMPLEMENTATION.md)

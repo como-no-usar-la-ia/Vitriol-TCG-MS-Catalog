@@ -55,6 +55,23 @@ catalog-service search "Lightning Bolt"
 catalog-service search "Ancestral Recall" --set-code LEA
 ```
 
+### NATS Consumer (Event-Driven)
+
+```bash
+# Terminal 1: Iniciar consumer de eventos
+catalog-service consumer
+
+# Terminal 2: Iniciar outbox relay
+catalog-service outbox-relay
+```
+
+El consumer procesa eventos `evt.ingest.accepted.v1` del Ingest Service y emite:
+- `evt.catalog.resolved.v1` - Carta resuelta exitosamente
+- `evt.catalog.unresolved.v1` - Carta ambigua o no encontrada
+- `evt.catalog.failed.v1` - Error del sistema
+
+[Ver documentación NATS](docs/08_NATS.md)
+
 ## 📚 Documentación
 
 | Documento | Descripción |
@@ -65,7 +82,9 @@ catalog-service search "Ancestral Recall" --set-code LEA
 | [04_HTTP_API.md](docs/04_HTTP_API.md) | Endpoints HTTP completos |
 | [05_CLI.md](docs/05_CLI.md) | Command Line Interface |
 | [06_DEVELOPMENT.md](docs/06_DEVELOPMENT.md) | Guía de desarrollo |
-| [07_NATS_IMPLEMENTATION.md](docs/07_NATS_IMPLEMENTATION.md) | **Diseño NATS (próxima implementación)** |
+| [07_NATS_IMPLEMENTATION.md](docs/07_NATS_IMPLEMENTATION.md) | Diseño NATS (implementado) |
+| [08_NATS.md](docs/08_NATS.md) | **Documentación de integración NATS** |
+| [09_NATS_ISSUES.md](docs/09_NATS_ISSUES.md) | **Issues técnicos, memory leaks y resoluciones** |
 
 ## 🏗️ Arquitectura
 
@@ -105,14 +124,23 @@ src/catalog_service/
 │   ├── dependencies.py    # RequestContext, tenant_id handling
 │   └── routes.py          # FastAPI routes
 │
-├── nats/                  # NATS JetStream (PENDIENTE)
-│   ├── client.py          # Conexión NATS
-│   ├── consumer.py        # Consumer evt.ingest.accepted.v1
-│   ├── publisher.py       # Outbox relay
-│   └── handlers.py        # Event handlers
+├── nats/                  # NATS JetStream ✅
+│   ├── __init__.py        # Exports públicos
+│   ├── client.py          # NatsService (conexión, reconexión)
+│   ├── consumer.py        # IngestAcceptedConsumer (pull-based)
+│   ├── publisher.py       # OutboxRelay (publica eventos + poison cleanup)
+│   ├── handlers.py        # IngestAcceptedHandler (procesamiento con cola)
+│   └── dlq_consumer.py    # DLQ Consumer (monitoreo de mensajes fallidos)
 │
-└── services/              # Business logic (PENDIENTE)
-    └── resolution.py      # Card resolution service
+├── services/              # Business logic ✅
+│   ├── __init__.py        # Exports públicos
+│   └── resolution.py      # CardResolutionService (lógica de resolución)
+│
+└── db/
+    ├── models.py          # Modelos SQLAlchemy (IngestionItem agregado)
+    ├── repository.py      # CRUD operations
+    ├── outbox.py          # OutboxRepository, ProcessedEventRepository ✅
+    └── ingestion.py       # IngestionRepository (lectura) ✅
 ```
 
 ## 🌐 API HTTP
@@ -156,6 +184,8 @@ curl -X POST http://localhost:8001/catalog/resolve \
 | `serve` | Iniciar servidor HTTP |
 | `import-catalog` | Importar catálogo desde Scryfall |
 | `search "QUERY"` | Buscar cartas por nombre |
+| `consumer` | Ejecutar NATS consumer (evt.ingest.accepted.v1) |
+| `outbox-relay` | Ejecutar outbox relay para publicar eventos |
 
 [Ver documentación completa de CLI](docs/05_CLI.md)
 
@@ -163,10 +193,16 @@ curl -X POST http://localhost:8001/catalog/resolve \
 
 ```bash
 # Database
-DATABASE_URL=postgresql://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg
+CATALOG_DATABASE_URL=postgresql://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg
 
 # NATS
-NATS_URL=__REDACTADO_NATS_USER_PASS__//localhost:4222
+CATALOG_NATS_URL=__REDACTADO_NATS_USER_PASS__//localhost:4222
+CATALOG_NATS_CLIENT_ID=catalog-service
+
+# Outbox Relay Settings
+CATALOG_OUTBOX_RELAY_BATCH_SIZE=100
+CATALOG_OUTBOX_RELAY_POLL_INTERVAL=1.0
+CATALOG_OUTBOX_RELAY_POISON_INTERVAL=60
 
 # Scryfall API
 SCRYFALL_BASE_URL=https://api.scryfall.com
@@ -217,10 +253,14 @@ pytest tests/test_adapters.py -v
 CLI/HTTP Request → ScryfallAdapter → Bulk Data Download → Normalization → DB Upsert
 ```
 
-### 2. Resolución de Cartas (Futuro)
+### 2. Resolución de Cartas (NATS) ✅
 
 ```
-evt.ingest.accepted → Catalog Service → Scryfall Search → pg_trgm Match → evt.catalog.resolved
+evt.ingest.accepted → Consumer → Handler → ResolutionService → DB Update
+                                                       ↓
+                                              Outbox → OutboxRelay → NATS
+                                                       ↓
+                                    evt.catalog.resolved/unresolved/failed
 ```
 
 ### 3. Búsqueda
@@ -240,28 +280,28 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 | Búsqueda fuzzy (pg_trgm) | ✅ Completo |
 | APIs HTTP con tenant_id | ✅ Completo |
 | CLI commands | ✅ Completo |
-| Tests unitarios (39 tests) | ✅ Completo |
+| Tests unitarios (74 tests) | ✅ Completo |
 | Modelos pgvector | ✅ Completo |
-| Consumer NATS (ingest.accepted) | ⏳ Diseño listo, pendiente implementar |
-| Outbox pattern | ⏳ Diseño listo, pendiente implementar |
+| **NATS Consumer** | ✅ **Completo** |
+| **Outbox pattern** | ✅ **Completo** |
+| **Resolution service** | ✅ **Completo** |
+| **DLQ Consumer** | ✅ **Completo** |
+| **Poison message cleanup** | ✅ **Completo** |
+| **Memory & concurrency fixes** | ✅ **Completo** |
 | Vector embeddings | ⏳ Pendiente |
 
 ## 📝 Próximos Pasos
 
-### Inmediato: Implementar NATS Consumer
+### NATS - Completado ✅
 
-Ver **[07_NATS_IMPLEMENTATION.md](docs/07_NATS_IMPLEMENTATION.md)** para el diseño completo.
+La integración NATS está implementada y completamente testeada. Ver **[08_NATS.md](docs/08_NATS.md)** para documentación completa.
 
-Orden de implementación:
-1. `db/outbox.py` - Repositories para outbox y processed_event
-2. `db/ingestion.py` - Repository para leer ingestion_item
-3. `nats/client.py` - Cliente NATS con reconexión
-4. `services/resolution.py` - Lógica de resolución de cartas
-5. `nats/handlers.py` - Handler del evento
-6. `nats/consumer.py` - Consumer JetStream
-7. `nats/publisher.py` - Outbox relay
-8. CLI commands - `consumer` y `outbox-relay`
-9. Tests
+**Tests de integración NATS completados:**
+- `tests/test_nats_consumer.py` - Tests del consumer (15 tests)
+- `tests/test_nats_publisher.py` - Tests del outbox relay (8 tests)
+- `tests/test_nats_handler.py` - Tests del handler (9 tests)
+- `tests/test_dlq_consumer.py` - Tests del DLQ consumer (4 tests)
+- `tests/test_resolution_service.py` - Tests del resolution service (3 tests)
 
 ### Posterior
 - Vector Indexer - Generar embeddings para búsqueda semántica
