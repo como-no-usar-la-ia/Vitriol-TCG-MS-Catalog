@@ -1,0 +1,116 @@
+"""Tests for OutboxRepository."""
+
+import uuid
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from catalog_service.db.outbox import OutboxRepository, OutboxEvent
+from mtcg_events.envelope import EventEnvelope
+
+
+@pytest.fixture
+def mock_db_session():
+    """Mock database session for unit tests."""
+    session = MagicMock()
+    session.execute = AsyncMock()
+    return session
+
+
+@pytest.fixture
+def sample_event() -> EventEnvelope:
+    """Sample event for testing."""
+    return EventEnvelope(
+        event_id=uuid.uuid4(),
+        event_type="evt.test.event.v1",
+        schema_version="1.0",
+        occurred_at="2024-01-01T00:00:00Z",
+        producer="test-service",
+        tenant_id="tenant-123",
+        user_id="user123",
+        correlation_id="corr123",
+        idempotency_key="idemp123",
+        payload={"test": "data"},
+    )
+
+
+class TestOutboxRepository:
+    """Tests for OutboxRepository."""
+
+    @pytest.mark.asyncio
+    async def test_insert(self, mock_db_session, sample_event):
+        """Test inserting an event into outbox."""
+        repo = OutboxRepository(mock_db_session)
+        await repo.insert(sample_event)
+
+        mock_db_session.execute.assert_called_once()
+        call_args = mock_db_session.execute.call_args
+        assert "INSERT INTO outbox_event" in call_args[0][0].text
+
+    @pytest.mark.asyncio
+    async def test_get_unpublished(self, mock_db_session):
+        """Test getting unpublished events."""
+        # Mock response - must match SQL query order:
+        # SELECT id, topic, partition_key, event_id, event_type, payload, retry_count, occurred_at, created_at
+        mock_rows = MagicMock()
+        test_row = [
+            str(uuid.uuid4()),  # id (0)
+            "evt.test.event.v1",  # topic (1)
+            "tenant:user",  # partition_key (2)
+            str(uuid.uuid4()),  # event_id (3)
+            "evt.test.event.v1",  # event_type (4)
+            '{"test": "data"}',  # payload (5)
+            0,  # retry_count (6)
+            "2024-01-01T00:00:00Z",  # occurred_at (7)
+            "2024-01-01T00:00:00Z",  # created_at (8)
+        ]
+        mock_rows.__iter__ = lambda self: iter([test_row])
+        mock_result = MagicMock()
+        mock_result.__iter__ = lambda self: iter(mock_rows)
+        mock_db_session.execute.return_value = mock_result
+
+        repo = OutboxRepository(mock_db_session)
+        events = await repo.get_unpublished(limit=10)
+
+        assert len(events) > 0
+        assert isinstance(events[0], OutboxEvent)
+
+    @pytest.mark.asyncio
+    async def test_mark_published(self, mock_db_session):
+        """Test marking an event as published."""
+        outbox_id = uuid.uuid4()
+        repo = OutboxRepository(mock_db_session)
+        await repo.mark_published(outbox_id)
+
+        mock_db_session.execute.assert_called_once()
+        call_args = mock_db_session.execute.call_args
+        assert "UPDATE outbox_event" in call_args[0][0].text
+        assert "published_at = NOW()" in call_args[0][0].text
+
+    @pytest.mark.asyncio
+    async def test_increment_retry(self, mock_db_session):
+        """Test incrementing retry counter."""
+        outbox_id = uuid.uuid4()
+        repo = OutboxRepository(mock_db_session)
+        await repo.increment_retry(outbox_id, "Test error")
+
+        mock_db_session.execute.assert_called_once()
+        call_args = mock_db_session.execute.call_args
+        assert "UPDATE outbox_event" in call_args[0][0].text
+        assert "retry_count = retry_count + 1" in call_args[0][0].text
+
+    @pytest.mark.asyncio
+    async def test_move_to_poison(self, mock_db_session):
+        """Test moving events to poison table."""
+        # Mock empty result (no events moved)
+        mock_result = MagicMock()
+        mock_result.__iter__ = lambda self: iter([])
+        mock_db_session.execute.return_value = mock_result
+
+        repo = OutboxRepository(mock_db_session)
+        count = await repo.move_to_poison(limit=100)
+
+        assert count == 0
+        mock_db_session.execute.assert_called_once()
+        call_args = mock_db_session.execute.call_args
+        assert "outbox_poison" in call_args[0][0].text

@@ -1,5 +1,6 @@
 """Pytest fixtures for Catalog Service tests."""
 
+import asyncio
 import uuid
 from datetime import date
 from typing import AsyncGenerator
@@ -164,3 +165,62 @@ def mock_db_session() -> MagicMock:
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
     return session
+
+
+@pytest.fixture(autouse=True)
+async def cleanup_asyncio_tasks():
+    """Ensure all async tasks and external resources are cleaned up after each test.
+
+    This prevents memory leaks and hanging tasks from affecting subsequent tests.
+    """
+    # Get current task count before test
+    before_tasks = set(asyncio.all_tasks())
+
+    yield
+
+    # Cleanup after test - cancel any lingering tasks
+    current_task = asyncio.current_task()
+    all_tasks = asyncio.all_tasks()
+
+    # Find tasks that weren't present before the test (excluding current task)
+    new_tasks = [t for t in all_tasks if t != current_task and t not in before_tasks]
+
+    if new_tasks:
+        # Cancel all new tasks
+        for task in new_tasks:
+            task.cancel()
+
+        # Wait for all cancellations to process with timeout
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*new_tasks, return_exceptions=True),
+                timeout=5.0
+            )
+            # Check for unexpected exceptions (not CancelledError)
+            for result in results:
+                if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
+                    pytest.fail(f"Task raised exception during cleanup: {result}")
+        except asyncio.TimeoutError:
+            # If timeout, some tasks didn't cancel properly - report them
+            task_info = []
+            for t in new_tasks:
+                if not t.done():
+                    task_info.append(f"{t.get_name()} (done={t.done()}, cancelled={t.cancelled()})")
+            pytest.fail(f"Timeout waiting for tasks to cancel: {task_info}")
+
+    # Close NATS connections if they exist
+    try:
+        from catalog_service.nats.client import _nats_service, close_nats_service
+        if _nats_service is not None:
+            await close_nats_service()
+    except ImportError:
+        # NATS module not available in some test contexts
+        pass
+    except Exception as e:
+        pytest.fail(f"Failed to close NATS service during cleanup: {e}")
+
+    # Verify no tasks remain (except current)
+    final_tasks = [t for t in asyncio.all_tasks() if t != asyncio.current_task()]
+    if final_tasks:
+        task_names = [getattr(t, "get_name", lambda: str(t))() for t in final_tasks]
+        pytest.fail(f"Tasks remain after cleanup: {task_names}")
