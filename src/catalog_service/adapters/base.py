@@ -1,6 +1,7 @@
 """Base game adapter interface."""
 
 from abc import ABC, abstractmethod
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel
@@ -25,7 +26,7 @@ class CatalogCardData(BaseModel):
     cmc: float | None = None
     image_uri: str | None = None
     image_uri_small: str | None = None
-    released_at: str | None = None  # ISO date
+    released_at: date | None = None
     is_reprint: bool = False
     is_digital: bool = False
     attributes: dict[str, Any] = {}

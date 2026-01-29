@@ -61,7 +61,7 @@ class CatalogItem(Base):
     type_line: Mapped[str | None] = mapped_column(String(300))
     oracle_text: Mapped[str | None] = mapped_column(Text)
     mana_cost: Mapped[str | None] = mapped_column(String(100))
-    cmc: Mapped[float | None] = mapped_column(Numeric(5, 2))
+    cmc: Mapped[float | None] = mapped_column(Numeric(10, 2))
 
     # Game-specific attributes (flexible schema)
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict)

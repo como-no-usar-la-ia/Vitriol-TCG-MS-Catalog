@@ -5,7 +5,7 @@ Scryfall API documentation: https://scryfall.com/docs/api
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
@@ -264,16 +264,13 @@ class ScryfallAdapter(GameAdapter):
             type_line = raw_card.get("type_line")
 
         # Build external IDs mapping
+        # Note: Only scryfall ID is used as external_id because:
+        # 1. oracle_id is shared across printings (violates unique constraint)
+        # 2. face oracle_ids are also shared across printings
+        # The oracle_id is stored in the attributes JSONB field instead.
         external_ids: dict[str, str] = {}
         if raw_card.get("id"):
             external_ids["scryfall"] = raw_card["id"]
-        if raw_card.get("oracle_id"):
-            external_ids["scryfall_oracle"] = raw_card["oracle_id"]
-        if raw_card.get("card_faces"):
-            # For double-faced cards, also store face IDs
-            for i, face in enumerate(raw_card["card_faces"]):
-                if face.get("oracle_id"):
-                    external_ids[f"scryfall_face_{i}"] = face["oracle_id"]
 
         # Image URIs - prefer the small/normal versions
         image_uri = None
@@ -293,13 +290,17 @@ class ScryfallAdapter(GameAdapter):
         released_at = None
         if raw_card.get("released_at"):
             try:
-                # Scryfall dates are ISO 8601
-                released_at = raw_card["released_at"]
+                # Scryfall dates are ISO 8601, convert to date object
+                released_at = datetime.fromisoformat(raw_card["released_at"]).date()
             except Exception:
                 pass
 
         # Build game-specific attributes JSON
         attributes: dict[str, Any] = {}
+
+        # Oracle ID (for grouping same card across printings)
+        if raw_card.get("oracle_id"):
+            attributes["oracle_id"] = raw_card["oracle_id"]
 
         # Color identity (important for deck building)
         if raw_card.get("color_identity"):
