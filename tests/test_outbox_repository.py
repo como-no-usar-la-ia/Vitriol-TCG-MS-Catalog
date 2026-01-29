@@ -45,24 +45,38 @@ class TestOutboxRepository:
 
         mock_db_session.execute.assert_called_once()
         call_args = mock_db_session.execute.call_args
-        assert "INSERT INTO outbox_event" in call_args[0][0].text
+        assert "INSERT INTO outbox_event_unified" in call_args[0][0].text
 
     @pytest.mark.asyncio
     async def test_get_unpublished(self, mock_db_session):
         """Test getting unpublished events."""
-        # Mock response - must match SQL query order:
-        # SELECT id, topic, partition_key, event_id, event_type, payload, retry_count, occurred_at, created_at
+        # Mock response - must match SQL query order in outbox.py:
+        # SELECT id, service_name, event_id, event_type, schema_version,
+        #        occurred_at, producer, topic, partition_key,
+        #        tenant_id, user_id, correlation_id, idempotency_key,
+        #        payload, published, published_at, retry_count, last_error,
+        #        created_at
         mock_rows = MagicMock()
         test_row = [
             str(uuid.uuid4()),  # id (0)
-            "evt.test.event.v1",  # topic (1)
-            "tenant:user",  # partition_key (2)
-            str(uuid.uuid4()),  # event_id (3)
-            "evt.test.event.v1",  # event_type (4)
-            '{"test": "data"}',  # payload (5)
-            0,  # retry_count (6)
-            "2024-01-01T00:00:00Z",  # occurred_at (7)
-            "2024-01-01T00:00:00Z",  # created_at (8)
+            "catalog",  # service_name (1)
+            str(uuid.uuid4()),  # event_id (2)
+            "evt.test.event.v1",  # event_type (3)
+            1,  # schema_version (4)
+            "2024-01-01T00:00:00Z",  # occurred_at (5)
+            "test-service",  # producer (6)
+            "evt.test.event.v1",  # topic (7)
+            "tenant-123:user123",  # partition_key (8)
+            "tenant-123",  # tenant_id (9)
+            "user123",  # user_id (10)
+            "corr123",  # correlation_id (11)
+            "idemp123",  # idempotency_key (12)
+            '{"test": "data"}',  # payload (13)
+            False,  # published (14)
+            None,  # published_at (15)
+            0,  # retry_count (16)
+            None,  # last_error (17)
+            "2024-01-01T00:00:00Z",  # created_at (18)
         ]
         mock_rows.__iter__ = lambda self: iter([test_row])
         mock_result = MagicMock()
@@ -84,7 +98,7 @@ class TestOutboxRepository:
 
         mock_db_session.execute.assert_called_once()
         call_args = mock_db_session.execute.call_args
-        assert "UPDATE outbox_event" in call_args[0][0].text
+        assert "UPDATE outbox_event_unified" in call_args[0][0].text
         assert "published_at = NOW()" in call_args[0][0].text
 
     @pytest.mark.asyncio
@@ -96,21 +110,6 @@ class TestOutboxRepository:
 
         mock_db_session.execute.assert_called_once()
         call_args = mock_db_session.execute.call_args
-        assert "UPDATE outbox_event" in call_args[0][0].text
+        assert "UPDATE outbox_event_unified" in call_args[0][0].text
         assert "retry_count = retry_count + 1" in call_args[0][0].text
-
-    @pytest.mark.asyncio
-    async def test_move_to_poison(self, mock_db_session):
-        """Test moving events to poison table."""
-        # Mock empty result (no events moved)
-        mock_result = MagicMock()
-        mock_result.__iter__ = lambda self: iter([])
-        mock_db_session.execute.return_value = mock_result
-
-        repo = OutboxRepository(mock_db_session)
-        count = await repo.move_to_poison(limit=100)
-
-        assert count == 0
-        mock_db_session.execute.assert_called_once()
-        call_args = mock_db_session.execute.call_args
-        assert "outbox_poison" in call_args[0][0].text
+        assert "last_error" in call_args[0][0].text

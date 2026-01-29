@@ -7,6 +7,7 @@ License: MIT
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 Requires-Dist: mtcg-events
+Requires-Dist: mtcg-nats-common>=0.1.0
 Requires-Dist: fastapi>=0.104.0
 Requires-Dist: uvicorn[standard]>=0.24.0
 Requires-Dist: sqlalchemy>=2.0.0

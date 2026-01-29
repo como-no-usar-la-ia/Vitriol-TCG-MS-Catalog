@@ -264,13 +264,23 @@ class ScryfallAdapter(GameAdapter):
             type_line = raw_card.get("type_line")
 
         # Build external IDs mapping
-        # Note: Only scryfall ID is used as external_id because:
-        # 1. oracle_id is shared across printings (violates unique constraint)
-        # 2. face oracle_ids are also shared across printings
-        # The oracle_id is stored in the attributes JSONB field instead.
         external_ids: dict[str, str] = {}
         if raw_card.get("id"):
             external_ids["scryfall"] = raw_card["id"]
+
+        # Add oracle_id for reference (also stored in attributes)
+        if raw_card.get("oracle_id"):
+            external_ids["scryfall_oracle"] = raw_card["oracle_id"]
+
+        # For double-faced cards, add face-specific oracle IDs
+        if card_faces and raw_card.get("layout") in [
+            "transform",
+            "modal_dfc",
+            "reversible_card",
+        ]:
+            for i, face in enumerate(card_faces):
+                if face.get("oracle_id"):
+                    external_ids[f"scryfall_face_{i}"] = face["oracle_id"]
 
         # Image URIs - prefer the small/normal versions
         image_uri = None

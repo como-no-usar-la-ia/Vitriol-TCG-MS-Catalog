@@ -1,0 +1,157 @@
+"""Pytest fixtures for Catalog Service integration tests.
+
+These fixtures use a real PostgreSQL database for integration testing.
+"""
+
+import asyncio
+import uuid
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from catalog_service.config import Settings
+from catalog_service.db.models import Base
+
+
+# Integration test database URL (can be overridden via env var)
+TEST_DATABASE_URL = "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+
+
+@pytest.fixture(scope="session")
+def event_loop() -> asyncio.AbstractEventLoop:
+    """Create event loop for async tests."""
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def integration_engine():
+    """Create database engine for integration tests.
+
+    Uses real PostgreSQL database. Tests should be isolated by using
+    different tenant_id/user_id combinations.
+    """
+    engine = create_async_engine(
+        TEST_DATABASE_URL,
+        echo=False,
+        poolclass=NullPool,  # Don't maintain connections between tests
+    )
+
+    # Ensure all tables exist
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    yield engine
+
+    # Don't drop tables - this is shared with other tests
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture()
+async def integration_db_session(
+    integration_engine,
+) -> AsyncGenerator[AsyncSession, None]:
+    """Create database session for integration tests.
+
+    Note: This doesn't clean up data between tests. Integration tests
+    should use unique identifiers (tenant_id, user_id) to isolate their data.
+    """
+    async_session = async_sessionmaker(
+        integration_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async with async_session() as session:
+        yield session
+        # Rollback but don't delete - tests are responsible for cleanup
+        await session.rollback()
+
+
+@pytest.fixture
+def integration_tenant_id() -> str:
+    """Unique tenant ID for integration test isolation."""
+    return f"integration-test-{uuid.uuid4()}"
+
+
+@pytest.fixture
+def integration_user_id() -> str:
+    """Unique user ID for integration test isolation."""
+    return f"integration-user-{uuid.uuid4()}"
+
+
+@pytest.fixture
+def integration_batch_id() -> uuid.UUID:
+    """Unique batch ID for integration tests."""
+    return uuid.uuid4()
+
+
+@pytest.fixture
+def sample_ingest_event_data(
+    integration_tenant_id: str,
+    integration_user_id: str,
+    integration_batch_id: uuid.UUID,
+) -> dict:
+    """Sample ingest accepted event data for integration tests."""
+    return {
+        "event_id": str(uuid.uuid4()),
+        "event_type": "evt.ingest.accepted.v1",
+        "schema_version": 1,
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "producer": "ingest-service",
+        "tenant_id": integration_tenant_id,
+        "user_id": integration_user_id,
+        "correlation_id": str(uuid.uuid4()),
+        "idempotency_key": str(uuid.uuid4()),
+        "payload": {
+            "batch_id": str(integration_batch_id),
+            "total_items": 1,
+            "items": [
+                {
+                    "item_index": 0,
+                    "raw_text": "Lightning Bolt",
+                    "quantity": 4,
+                }
+            ],
+        },
+    }
+
+
+@pytest_asyncio.fixture()
+async def integration_cleanup_sample_data(
+    integration_db_session: AsyncSession,
+    integration_tenant_id: str,
+    integration_user_id: str,
+):
+    """Cleanup any data created during integration test.
+
+    This fixture runs after each test to clean up data created with the
+    test's tenant_id/user_id.
+    """
+    yield
+
+    # Cleanup data created for this test
+    # Note: Only clean unified tables (catalog uses outbox_event_unified, etc.)
+    # Individual catalog tables (catalog_item, game, etc.) are cleaned by tests themselves
+
+    # Delete in correct order (respecting FKs)
+    # Clean poison table for catalog service
+    await integration_db_session.execute(
+        text("DELETE FROM outbox_poison_unified WHERE service_name = 'catalog'"),
+    )
+    # Clean processed events for catalog service
+    await integration_db_session.execute(
+        text("DELETE FROM processed_event_unified WHERE service_name = 'catalog'"),
+    )
+    # Clean outbox events by tenant_id
+    await integration_db_session.execute(
+        text("DELETE FROM outbox_event_unified WHERE tenant_id = :t"),
+        {"t": integration_tenant_id},
+    )
+    await integration_db_session.commit()

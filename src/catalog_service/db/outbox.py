@@ -1,197 +1,111 @@
-"""Repositories for outbox and processed_event tables."""
+"""Repositories for outbox and processed_event tables (uses mtcg-nats-common)."""
 
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from mtcg_events.envelope import EventEnvelope
+from mtcg_nats_common import (
+    BaseOutboxRepository,
+    OutboxEventRow as BaseOutboxEventRow,
+    ProcessedEventRepository as BaseProcessedEventRepository,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+SERVICE_NAME = "catalog"
+
 
 @dataclass
-class OutboxEvent:
-    """Model for outbox_event row."""
+class OutboxEvent(BaseOutboxEventRow):
+    """Model for outbox_event_unified row (Catalog-specific)."""
 
-    id: UUID
-    topic: str
-    partition_key: str | None
-    event_id: UUID
-    event_type: str
-    payload: dict
-    published_at: datetime | None
-    retry_count: int
-    last_error: str | None
-    occurred_at: datetime
-    created_at: datetime
+    pass
 
 
-class OutboxRepository:
-    """Repository for outbox_event table."""
+class OutboxRepository(BaseOutboxRepository):
+    """Repository for outbox_event_unified table (Catalog Service)."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
-
-    async def insert(self, event: EventEnvelope) -> None:
-        """Insert event into outbox."""
-        import uuid
-        outbox_id = uuid.uuid4()
-
-        await self._session.execute(
-            text("""
-                INSERT INTO outbox_event (
-                    id, topic, partition_key, event_id, event_type,
-                    payload, occurred_at
-                ) VALUES (
-                    :id, :topic, :partition_key, :event_id,
-                    :event_type, :payload, :occurred_at
-                )
-            """),
-            {
-                "id": str(outbox_id),
-                "topic": event.event_type,
-                "partition_key": f"{event.tenant_id}:{event.user_id}",
-                "event_id": str(event.event_id),
-                "event_type": event.event_type,
-                "payload": event.model_dump_json(),
-                "occurred_at": event.occurred_at,
-            }
-        )
-        logger.debug(f"Inserted outbox event {event.event_id} ({event.event_type})")
+    @property
+    def service_name(self) -> str:
+        """Get service name for filtering."""
+        return SERVICE_NAME
 
     async def get_unpublished(self, limit: int = 100) -> list[OutboxEvent]:
-        """Get unpublished events."""
+        """Get unpublished events.
+
+        Args:
+            limit: Maximum events to return
+
+        Returns:
+            List of unpublished events
+        """
         result = await self._session.execute(
             text("""
-                SELECT id, topic, partition_key, event_id, event_type,
-                       payload, retry_count, occurred_at, created_at
-                FROM outbox_event
-                WHERE published_at IS NULL
+                SELECT id, service_name, event_id, event_type, schema_version,
+                       occurred_at, producer, topic, partition_key,
+                       tenant_id, user_id, correlation_id, idempotency_key,
+                       payload, published, published_at, retry_count, last_error,
+                       created_at
+                FROM outbox_event_unified
+                WHERE service_name = :service_name
+                  AND published = FALSE
                   AND retry_count < 5
                 ORDER BY occurred_at
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
             """),
-            {"limit": limit}
+            {"service_name": self.service_name, "limit": limit},
         )
 
         events = []
         for row in result:
-            # Row indices: 0:id, 1:topic, 2:partition_key, 3:event_id, 4:event_type,
-            #               5:payload, 6:retry_count, 7:occurred_at, 8:created_at
-            payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+            # Row indices based on the SELECT above:
+            # 0:id, 1:service_name, 2:event_id, 3:event_type, 4:schema_version,
+            # 5:occurred_at, 6:producer, 7:topic, 8:partition_key,
+            # 9:tenant_id, 10:user_id, 11:correlation_id, 12:idempotency_key,
+            # 13:payload, 14:published, 15:published_at, 16:retry_count,
+            # 17:last_error, 18:created_at
+            payload = json.loads(row[13]) if isinstance(row[13], str) else row[13]
             events.append(OutboxEvent(
-                id=UUID(row[0]),
-                topic=row[1],
-                partition_key=row[2],
-                event_id=UUID(row[3]),
-                event_type=row[4],
+                id=UUID(str(row[0])),  # Convert asyncpg UUID to string first
+                service_name=row[1],
+                topic=row[7],
+                partition_key=row[8],
+                event_id=row[2],
+                event_type=row[3],
+                schema_version=row[4],
+                occurred_at=row[5],
+                producer=row[6],
+                tenant_id=row[9],
+                user_id=row[10],
+                correlation_id=row[11] if len(row) > 11 else None,
+                idempotency_key=row[12] if len(row) > 12 else None,
                 payload=payload,
-                published_at=None,
-                retry_count=row[6],
-                last_error=None,
-                occurred_at=row[7],
-                created_at=row[8],
+                published=row[14],
+                published_at=row[15],
+                retry_count=row[16],
+                last_error=row[17] if len(row) > 17 else None,
+                created_at=row[18],
             ))
         return events
 
-    async def mark_published(self, outbox_id: UUID) -> None:
-        """Mark event as published."""
-        await self._session.execute(
-            text("""
-                UPDATE outbox_event
-                SET published_at = NOW()
-                WHERE id = :id
-            """),
-            {"id": str(outbox_id)}
-        )
-        logger.debug(f"Marked outbox event {outbox_id} as published")
 
-    async def increment_retry(self, outbox_id: UUID, error: str) -> None:
-        """Increment retry counter."""
-        await self._session.execute(
-            text("""
-                UPDATE outbox_event
-                SET retry_count = retry_count + 1,
-                    last_error = :error
-                WHERE id = :id
-            """),
-            {"id": str(outbox_id), "error": error}
-        )
-        logger.warning(f"Incremented retry for outbox event {outbox_id}: {error}")
+class ProcessedEventRepository(BaseProcessedEventRepository):
+    """Repository for processed_event_unified table (Catalog Service).
 
-    async def move_to_poison(self, limit: int = 100) -> int:
-        """Move events with retry_count >= 5 to poison table.
-
-        Args:
-            limit: Max events to move
-
-        Returns:
-            Number of events moved
-        """
-        result = await self._session.execute(
-            text("""
-                WITH moved AS (
-                    DELETE FROM outbox_event
-                    WHERE id IN (
-                        SELECT id FROM outbox_event
-                        WHERE published_at IS NULL
-                          AND retry_count >= 5
-                        ORDER BY created_at
-                        LIMIT :limit
-                        FOR UPDATE SKIP LOCKED
-                    )
-                    RETURNING id, topic, event_id, event_type,
-                              payload, retry_count, last_error
-                )
-                INSERT INTO outbox_poison (
-                    original_id, topic, event_id, event_type,
-                    payload, retry_count, last_error
-                )
-                SELECT id, topic, event_id, event_type,
-                       payload, retry_count, last_error
-                FROM moved
-                RETURNING original_id
-            """),
-            {"limit": limit}
-        )
-        moved_ids = [row[0] for row in result]
-        count = len(moved_ids)
-        if count > 0:
-            logger.warning(f"Moved {count} events to outbox_poison table")
-        return count
-
-
-class ProcessedEventRepository:
-    """Repository for processed_event table (idempotence)."""
+    This wrapper pre-configures the service name for backward compatibility.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
-        self._session = session
+        """Initialize repository with Catalog service name.
 
-    async def is_processed(self, event_id: UUID, consumer_name: str) -> bool:
-        """Check if event was already processed."""
-        result = await self._session.execute(
-            text("""
-                SELECT 1 FROM processed_event
-                WHERE event_id = :event_id AND consumer_name = :consumer_name
-            """),
-            {"event_id": str(event_id), "consumer_name": consumer_name}
-        )
-        row = result.first()
-        return row is not None
-
-    async def mark_processed(self, event_id: UUID, consumer_name: str) -> None:
-        """Mark event as processed."""
-        await self._session.execute(
-            text("""
-                INSERT INTO processed_event (event_id, consumer_name)
-                VALUES (:event_id, :consumer_name)
-                ON CONFLICT (event_id, consumer_name) DO NOTHING
-            """),
-            {"event_id": str(event_id), "consumer_name": consumer_name}
-        )
-        logger.debug(f"Marked event {event_id} as processed by {consumer_name}")
+        Args:
+            session: SQLAlchemy async session
+        """
+        super().__init__(session, SERVICE_NAME)

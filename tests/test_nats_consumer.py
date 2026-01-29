@@ -161,6 +161,17 @@ class TestIngestAcceptedConsumer:
         mock_msg.data = b'{"test": "message"}'
         mock_msg.ack = AsyncMock()
 
+        # Use an event to synchronize when handler is called (replaces arbitrary sleep)
+        handler_called = asyncio.Event()
+
+        # Wrap handler to set event when called
+        original_handle = mock_handler.handle
+        async def handle_with_event(*args, **kwargs):
+            handler_called.set()
+            return await original_handle(*args, **kwargs)
+
+        mock_handler.handle = AsyncMock(side_effect=handle_with_event)
+
         # Use a counter to limit fetch calls (prevents infinite loops)
         fetch_counter = {"count": 0}
         message_delivered = False
@@ -186,8 +197,16 @@ class TestIngestAcceptedConsumer:
         # Start consumer
         start_task = asyncio.create_task(consumer.start())
 
-        # Wait for message to be processed
-        await asyncio.sleep(0.05)
+        # Wait for handler to be called (replaces arbitrary sleep)
+        try:
+            await asyncio.wait_for(handler_called.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            await consumer.stop()
+            try:
+                await start_task
+            except Exception:
+                pass
+            pytest.fail("Handler was not called within timeout")
 
         # Stop consumer
         await consumer.stop()

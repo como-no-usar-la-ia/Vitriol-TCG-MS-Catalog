@@ -54,17 +54,26 @@ def mock_session_factory():
 @pytest.fixture
 def sample_outbox_event() -> OutboxEvent:
     """Sample OutboxEvent for testing."""
+    event_id = uuid.uuid4()
     return OutboxEvent(
         id=uuid.uuid4(),
+        service_name="catalog",
         topic="evt.catalog.resolved.v1",
         partition_key="tenant:user",
-        event_id=uuid.uuid4(),
+        event_id=str(event_id),
         event_type="evt.catalog.resolved.v1",
+        schema_version=1,
+        occurred_at="2024-01-01T00:00:00Z",
+        producer="catalog-service",
+        tenant_id="tenant-123",
+        user_id="user123",
+        correlation_id="corr123",
+        idempotency_key="idemp123",
         payload={"test": "data"},
+        published=False,
         published_at=None,
         retry_count=0,
         last_error=None,
-        occurred_at="2024-01-01T00:00:00Z",
         created_at="2024-01-01T00:00:00Z",
     )
 
@@ -178,15 +187,23 @@ class TestOutboxRelay:
         events = [
             OutboxEvent(
                 id=uuid.uuid4(),
+                service_name="catalog",
                 topic="evt.catalog.resolved.v1",
                 partition_key="tenant:user",
-                event_id=uuid.uuid4(),
+                event_id=str(uuid.uuid4()),
                 event_type="evt.catalog.resolved.v1",
+                schema_version=1,
+                occurred_at="2024-01-01T00:00:00Z",
+                producer="catalog-service",
+                tenant_id="tenant-123",
+                user_id="user123",
+                correlation_id=f"corr-{i}",
+                idempotency_key=f"idemp-{i}",
                 payload={"test": f"data-{i}"},
+                published=False,
                 published_at=None,
                 retry_count=0,
                 last_error=None,
-                occurred_at="2024-01-01T00:00:00Z",
                 created_at="2024-01-01T00:00:00Z",
             )
             for i in range(3)
@@ -226,29 +243,45 @@ class TestOutboxRelay:
 
         event1 = OutboxEvent(
             id=uuid.uuid4(),
+            service_name="catalog",
             topic="evt.catalog.resolved.v1",
             partition_key="tenant:user",
-            event_id=uuid.uuid4(),
+            event_id=str(uuid.uuid4()),
             event_type="evt.catalog.resolved.v1",
+            schema_version=1,
+            occurred_at="2024-01-01T00:00:00Z",
+            producer="catalog-service",
+            tenant_id="tenant-123",
+            user_id="user123",
+            correlation_id="corr-1",
+            idempotency_key="idemp-1",
             payload={"test": "data-1"},
+            published=False,
             published_at=None,
             retry_count=0,
             last_error=None,
-            occurred_at="2024-01-01T00:00:00Z",
             created_at="2024-01-01T00:00:00Z",
         )
 
         event2 = OutboxEvent(
             id=uuid.uuid4(),
+            service_name="catalog",
             topic="evt.catalog.resolved.v1",
             partition_key="tenant:user",
-            event_id=uuid.uuid4(),
+            event_id=str(uuid.uuid4()),
             event_type="evt.catalog.resolved.v1",
+            schema_version=1,
+            occurred_at="2024-01-01T00:00:00Z",
+            producer="catalog-service",
+            tenant_id="tenant-123",
+            user_id="user123",
+            correlation_id="corr-2",
+            idempotency_key="idemp-2",
             payload={"test": "data-2"},
+            published=False,
             published_at=None,
             retry_count=0,
             last_error=None,
-            occurred_at="2024-01-01T00:00:00Z",
             created_at="2024-01-01T00:00:00Z",
         )
 
