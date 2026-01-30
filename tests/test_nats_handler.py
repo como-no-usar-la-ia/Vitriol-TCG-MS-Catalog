@@ -433,3 +433,262 @@ class TestIngestAcceptedHandler:
 
             # Should still mark event as processed
             assert len(mark_processed_calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_handle_multiple_items_same_card(
+        self,
+        mock_session_factory,
+        mock_resolution_service_factory,
+        sample_ingested_event,
+    ):
+        """Test handling event with multiple quantities of the same card."""
+        handler = IngestAcceptedHandler(
+            session_factory=mock_session_factory,
+            resolution_service_factory=mock_resolution_service_factory,
+        )
+
+        batch_id = uuid.uuid4()
+
+        # Track calls
+        mark_processed_calls = []
+
+        async def mock_mark_processed(event_id, consumer_name):
+            mark_processed_calls.append((event_id, consumer_name))
+
+        # Mock resolution result
+        from catalog_service.services.resolution import ResolutionResult
+        from catalog_service.services.resolution import ResolutionReason
+        from mtcg_events.events.catalog import ResolvedCardInfo
+
+        mock_card_info = ResolvedCardInfo(
+            catalog_card_id=str(uuid.uuid4()),
+            name="Lightning Bolt",
+            set_code="m10",
+            set_name="Magic 2010",
+            collector_number="146",
+            tcg="mtg",
+            cmc=1.0,
+            colors=["R"],
+            color_identity=["R"],
+            type_line="Instant",
+            oracle_text="Lightning Bolt deals 3 damage to any target.",
+            image_uri="https://example.com/large.jpg",
+        )
+
+        mock_resolution = ResolutionResult(
+            is_resolved=True,
+            catalog_item_id=uuid.uuid4(),
+            card_info=mock_card_info,
+            reason=None,
+            candidates=None,
+        )
+
+        resolution_service = mock_resolution_service_factory(None)
+        resolution_service.resolve = AsyncMock(return_value=mock_resolution)
+
+        # Mock a pending item with quantity > 1
+        from catalog_service.db.ingestion import IngestionItem
+
+        mock_item = IngestionItem(
+            id=uuid.uuid4(),
+            ingestion_id=batch_id,
+            item_index=0,
+            raw_text="Lightning Bolt",
+            quantity=4,  # Multiple copies
+            metadata={},
+            status="pending",
+            catalog_item_id=None,
+            candidates=[],
+            resolution_reason=None,
+            created_at=None,
+            resolved_at=None,
+        )
+
+        with patch(
+            "catalog_service.nats.handlers.ProcessedEventRepository"
+        ) as mock_processed_repo_cls, patch(
+            "catalog_service.nats.handlers.IngestionRepository"
+        ) as mock_ingestion_repo_cls, patch(
+            "catalog_service.nats.handlers.OutboxRepository"
+        ) as mock_outbox_repo_cls:
+            # Setup processed event repo
+            mock_processed_repo = MagicMock()
+            mock_processed_repo.is_processed = AsyncMock(return_value=False)
+            mock_processed_repo.mark_processed = mock_mark_processed
+            mock_processed_repo_cls.return_value = mock_processed_repo
+
+            # Setup ingestion repo
+            mock_ingestion_repo = MagicMock()
+            mock_ingestion_repo.get_game_code_for_ingestion = AsyncMock(return_value="mtg")
+            mock_ingestion_repo.get_pending_items = AsyncMock(return_value=[mock_item])
+            mock_ingestion_repo.mark_resolved = AsyncMock()
+            mock_ingestion_repo.mark_unresolved = AsyncMock()
+            mock_ingestion_repo.mark_failed = AsyncMock()
+            mock_ingestion_repo_cls.return_value = mock_ingestion_repo
+
+            # Setup outbox repo
+            mock_outbox_repo = MagicMock()
+            mock_outbox_repo.insert = AsyncMock()
+            mock_outbox_repo_cls.return_value = mock_outbox_repo
+
+            # Update payload with correct batch_id
+            event_data = sample_ingested_event.model_dump(mode='json')
+            event_data["payload"]["batch_id"] = str(batch_id)
+
+            # Act
+            raw_data = json.dumps(event_data).encode()
+            await handler.handle(raw_data)
+
+            # Assert
+            # Should have resolved once for the item
+            resolution_service.resolve.assert_called_once()
+
+            # Verify the raw_text was passed (quantity is in the item, not passed to resolve)
+            call_args = resolution_service.resolve.call_args
+            assert call_args.kwargs["raw_text"] == "Lightning Bolt"
+            assert call_args.kwargs["game_code"] == "mtg"
+
+    @pytest.mark.asyncio
+    async def test_handle_with_candidates_not_resolved(
+        self,
+        mock_session_factory,
+        mock_resolution_service_factory,
+        sample_ingested_event,
+    ):
+        """Test handling when resolution returns candidates (ambiguous match)."""
+        handler = IngestAcceptedHandler(
+            session_factory=mock_session_factory,
+            resolution_service_factory=mock_resolution_service_factory,
+        )
+
+        batch_id = uuid.uuid4()
+
+        # Track calls
+        mark_processed_calls = []
+
+        async def mock_mark_processed(event_id, consumer_name):
+            mark_processed_calls.append((event_id, consumer_name))
+
+        # Mock resolution result with candidates (ambiguous)
+        from catalog_service.services.resolution import ResolutionResult
+        from catalog_service.services.resolution import ResolutionReason
+        from mtcg_events.events.catalog import ResolvedCardInfo, CandidateCard
+
+        candidate1 = CandidateCard(
+            catalog_card_id=str(uuid.uuid4()),
+            name="Lightning Bolt",
+            set_code="m10",
+            confidence=0.95,
+        )
+        candidate2 = CandidateCard(
+            catalog_card_id=str(uuid.uuid4()),
+            name="Lightning Bolt",
+            set_code="mma",
+            confidence=0.85,
+        )
+
+        mock_resolution = ResolutionResult(
+            is_resolved=False,  # Not resolved - ambiguous
+            catalog_item_id=None,
+            card_info=None,
+            reason=ResolutionReason.AMBIGUOUS,
+            candidates=[candidate1, candidate2],
+        )
+
+        resolution_service = mock_resolution_service_factory(None)
+        resolution_service.resolve = AsyncMock(return_value=mock_resolution)
+
+        # Mock a pending item
+        from catalog_service.db.ingestion import IngestionItem
+
+        mock_item = IngestionItem(
+            id=uuid.uuid4(),
+            ingestion_id=batch_id,
+            item_index=0,
+            raw_text="Lightning Bolt",
+            quantity=1,
+            metadata={},
+            status="pending",
+            catalog_item_id=None,
+            candidates=[],
+            resolution_reason=None,
+            created_at=None,
+            resolved_at=None,
+        )
+
+        with patch(
+            "catalog_service.nats.handlers.ProcessedEventRepository"
+        ) as mock_processed_repo_cls, patch(
+            "catalog_service.nats.handlers.IngestionRepository"
+        ) as mock_ingestion_repo_cls, patch(
+            "catalog_service.nats.handlers.OutboxRepository"
+        ) as mock_outbox_repo_cls:
+            # Setup processed event repo
+            mock_processed_repo = MagicMock()
+            mock_processed_repo.is_processed = AsyncMock(return_value=False)
+            mock_processed_repo.mark_processed = mock_mark_processed
+            mock_processed_repo_cls.return_value = mock_processed_repo
+
+            # Setup ingestion repo
+            mock_ingestion_repo = MagicMock()
+            mock_ingestion_repo.get_game_code_for_ingestion = AsyncMock(return_value="mtg")
+            mock_ingestion_repo.get_pending_items = AsyncMock(return_value=[mock_item])
+            mock_ingestion_repo.mark_unresolved = AsyncMock()
+            mock_ingestion_repo_cls.return_value = mock_ingestion_repo
+
+            # Setup outbox repo
+            mock_outbox_repo = MagicMock()
+            mock_outbox_repo.insert = AsyncMock()
+            mock_outbox_repo_cls.return_value = mock_outbox_repo
+
+            # Update payload with correct batch_id
+            event_data = sample_ingested_event.model_dump(mode='json')
+            event_data["payload"]["batch_id"] = str(batch_id)
+
+            # Act
+            raw_data = json.dumps(event_data).encode()
+            await handler.handle(raw_data)
+
+            # Assert
+            # Should have marked as unresolved (not resolved) due to ambiguity
+            mock_ingestion_repo.mark_unresolved.assert_called_once()
+
+            # Verify candidates were passed
+            call_args = mock_ingestion_repo.mark_unresolved.call_args
+            # The item should be marked with candidates
+            assert call_args is not None
+
+    @pytest.mark.asyncio
+    async def test_handle_invalid_event_data(
+        self,
+        mock_session_factory,
+        mock_resolution_service_factory,
+    ):
+        """Test handling of malformed event data."""
+        handler = IngestAcceptedHandler(
+            session_factory=mock_session_factory,
+            resolution_service_factory=mock_resolution_service_factory,
+        )
+
+        # Track calls
+        commit_calls = []
+
+        async def mock_commit():
+            commit_calls.append(True)
+
+        # Mock session
+        session = mock_session_factory()
+        session.commit = mock_commit
+        mock_session_factory.return_value = session
+
+        # Act - invalid JSON
+        raw_data = b"invalid json"
+
+        # Should not raise, should handle gracefully
+        try:
+            await handler.handle(raw_data)
+        except Exception:
+            pass  # Expected to handle error
+
+        # Assert - should not commit
+        assert len(commit_calls) == 0

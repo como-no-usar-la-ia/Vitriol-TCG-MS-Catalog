@@ -13,8 +13,9 @@ authors = [
     {name = "MTCG Team"}
 ]
 dependencies = [
+    "mtcg-common",
     "mtcg-events",
-    "mtcg-nats-common>=0.1.0",
+    "mtcg-nats-common>=0.3.0",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
     "sqlalchemy>=2.0.0",

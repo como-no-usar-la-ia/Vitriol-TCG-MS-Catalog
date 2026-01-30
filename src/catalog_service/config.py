@@ -1,14 +1,17 @@
 """Configuration for Catalog Service."""
 
-import socket
 from functools import lru_cache
-from uuid import uuid4
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
+
+from mtcg_common.config import BaseServiceSettings
 
 
-class Settings(BaseSettings):
-    """Application settings."""
+class Settings(BaseServiceSettings):
+    """Catalog Service settings.
+
+    Extends BaseServiceSettings with Catalog-specific configuration.
+    """
 
     model_config = SettingsConfigDict(
         env_prefix="CATALOG_",
@@ -16,22 +19,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Database
-    database_url: str = "postgresql://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
-
-    # NATS
-    nats_url: str = "__REDACTADO_NATS_USER_PASS__//localhost:4222"
-    nats_client_id: str | None = None  # Auto-generated if not set
-
     # Scryfall API
     scryfall_base_url: str = "https://api.scryfall.com"
 
-    # HTTP API
-    api_host: str = "0.0.0.0"
+    # HTTP API override
     api_port: int = 8001
-
-    # Logging
-    log_level: str = "INFO"
 
     # Import settings
     import_batch_size: int = 1000
@@ -39,10 +31,7 @@ class Settings(BaseSettings):
 
     def get_nats_client_id(self) -> str:
         """Get NATS client ID, generating if not set."""
-        if self.nats_client_id is None:
-            hostname = socket.gethostname()
-            return f"catalog-service-{hostname}-{uuid4().hex[:8]}"
-        return self.nats_client_id
+        return super().get_nats_client_id(service_name="catalog")
 
 
 @lru_cache

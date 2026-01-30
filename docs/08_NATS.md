@@ -389,7 +389,7 @@ cd /home/desarrollador/ProyectoMagicTCG/microservices/catalog
 pytest tests/ -v
 ```
 
-Tests actuales: **39/39 pasando** ✓
+Tests actuales: **86/86 pasando** ✓ (23 tests NATS específicos)
 
 ## Deployment
 
@@ -603,7 +603,7 @@ cd microservices/catalog
 pytest tests/test_nats*.py -v
 ```
 
-**Resultado esperado:** 21/21 tests pasando ✅
+**Resultado esperado:** 23/23 tests pasando ✅
 
 ```
 tests/test_nats_consumer.py::test_consumer_stops_immediately - PASSED
@@ -611,7 +611,7 @@ tests/test_nats_consumer.py::test_consumer_fetch_empty_batch - PASSED
 tests/test_nats_dlq.py::test_dlq_consumer_stops_respectfully - PASSED
 tests/test_nats_handler.py::test_handler_is_idempotent - PASSED
 tests/test_nats_publisher.py::test_outbox_relay_stops - PASSED
-... (21 total)
+... (23 total)
 ```
 
 ### Tests de integración (requieren NATS corriendo)
