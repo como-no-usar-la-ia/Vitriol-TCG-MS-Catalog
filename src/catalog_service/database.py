@@ -39,9 +39,11 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
 
 async def init_db() -> None:
     """Initialize database connection (validate connection)."""
+    from sqlalchemy import text
+
     async with engine.begin() as conn:
         # Test connection
-        await conn.execute("SELECT 1")
+        await conn.execute(text("SELECT 1"))
 
 
 async def close_db() -> None:
