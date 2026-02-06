@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+from nats.aio.client import Client as NATSClient
+from nats.js import JetStreamContext
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -77,7 +79,7 @@ async def integration_db_session(
 @pytest.fixture
 def integration_tenant_id() -> str:
     """Unique tenant ID for integration test isolation."""
-    return f"integration-test-{uuid.uuid4()}"
+    return str(uuid.uuid4())
 
 
 @pytest.fixture
@@ -155,3 +157,77 @@ async def integration_cleanup_sample_data(
         {"t": integration_tenant_id},
     )
     await integration_db_session.commit()
+
+
+# ================================================================================
+# NATS Integration Fixtures
+# ================================================================================
+
+@pytest_asyncio.fixture(scope="session")
+async def verify_nats():
+    """Verify NATS is running before starting integration tests."""
+    try:
+        nc = NATSClient()
+        await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"], connect_timeout=2)
+        await nc.close()
+    except Exception as e:
+        pytest.skip(f"NATS not available: {e}")
+
+
+@pytest_asyncio.fixture(scope="session")
+async def nats_streams(verify_nats):
+    """Ensure NATS streams are created."""
+    nc = NATSClient()
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    js = nc.jetstream()
+
+    # Create S_EVT stream if not exists
+    try:
+        await js.add_stream(name="S_EVT", subjects=["evt.>"], retention="limits")
+    except Exception:
+        pass
+
+    # Create S_CMD stream if not exists
+    try:
+        await js.add_stream(name="S_CMD", subjects=["cmd.>"], retention="work")
+    except Exception:
+        pass
+
+    # Create S_DLQ stream if not exists
+    try:
+        await js.add_stream(name="S_DLQ", subjects=["dlq.>"], retention="limits")
+    except Exception:
+        pass
+
+    await nc.close()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def nats_client(nats_streams):
+    """Create NATS client for each test."""
+    nc = NATSClient()
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    yield nc
+    await nc.close()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def nats_js(nats_client):
+    """Get JetStream context."""
+    yield nats_client.jetstream()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def clean_streams(nats_js, integration_tenant_id):
+    """Clean up test data after each test."""
+    from mtcg_common_tests import purge_stream
+
+    yield
+
+    # Purge test messages from streams
+    try:
+        await purge_stream(nats_js, "S_EVT")
+        await purge_stream(nats_js, "S_CMD")
+        await purge_stream(nats_js, "S_DLQ")
+    except Exception:
+        pass

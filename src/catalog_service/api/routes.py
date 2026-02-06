@@ -157,6 +157,7 @@ async def search_catalog(
     name: str | None = Query(None, description="Name search (fuzzy)"),
     set_code: str | None = Query(None, description="Set code filter"),
     limit: int = Query(10, ge=1, le=100, description="Max results"),
+    offset: int = Query(0, ge=0, description="Skip N results"),
     ctx: RequestContext = Depends(get_request_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[CatalogItemResponse]:
@@ -177,8 +178,8 @@ async def search_catalog(
 
     if name:
         # Fuzzy name search
-        logger.debug(f"Searching catalog: name={name}, set_code={set_code}", extra=log_ctx)
-        items = await repo.search_by_name(game.id, name, limit=limit)
+        logger.debug(f"Searching catalog: name={name}, set_code={set_code}, offset={offset}, limit={limit}", extra=log_ctx)
+        items = await repo.search_by_name(game.id, name, limit=limit, offset=offset)
     else:
         # Get by set (simplified)
         # TODO: Implement more complex filtering
@@ -240,7 +241,113 @@ async def resolve_card(
     )
 
 
+@router.get("/items/{item_id}", response_model=CatalogItemResponse)
+async def get_catalog_item(
+    item_id: UUID,
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db),
+) -> CatalogItemResponse:
+    """Get a specific catalog item by ID.
+
+    Requires X-Tenant-ID header for authorization.
+    """
+    log_ctx = ctx.log_context()
+    logger.info(f"Fetching catalog item: {item_id}", extra=log_ctx)
+
+    repo = CatalogRepository(db)
+    item = await repo.get_by_id(item_id)
+
+    if not item:
+        raise HTTPException(status_code=404, detail=f"Catalog item {item_id} not found")
+
+    return CatalogItemResponse.from_db(item)
+
+
 @router.get("/health")
 async def health_check() -> dict[str, str]:
     """Health check endpoint."""
     return {"status": "healthy", "service": "catalog-service"}
+
+
+@router.get("/sets")
+async def get_sets(
+    game_code: str | None = Query(None, description="Game code filter"),
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    """Get all distinct sets with card counts.
+
+    Requires X-Tenant-ID header for authorization.
+    """
+    log_ctx = ctx.log_context()
+
+    # Get game_id if game_code is provided
+    game_id = None
+    if game_code:
+        game_result = await db.execute(select(Game).where(Game.code == game_code))
+        game = game_result.scalar_one_or_none()
+        if not game:
+            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
+        game_id = game.id
+
+    repo = CatalogRepository(db)
+    sets = await repo.get_distinct_sets(game_id)
+
+    logger.debug(f"Retrieved {len(sets)} sets", extra=log_ctx)
+    return sets
+
+
+@router.get("/rarities")
+async def get_rarities(
+    game_code: str | None = Query(None, description="Game code filter"),
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db),
+) -> list[str]:
+    """Get all distinct rarity values.
+
+    Requires X-Tenant-ID header for authorization.
+    """
+    log_ctx = ctx.log_context()
+
+    # Get game_id if game_code is provided
+    game_id = None
+    if game_code:
+        game_result = await db.execute(select(Game).where(Game.code == game_code))
+        game = game_result.scalar_one_or_none()
+        if not game:
+            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
+        game_id = game.id
+
+    repo = CatalogRepository(db)
+    rarities = await repo.get_distinct_rarities(game_id)
+
+    logger.debug(f"Retrieved {len(rarities)} rarities", extra=log_ctx)
+    return rarities
+
+
+@router.get("/types")
+async def get_types(
+    game_code: str | None = Query(None, description="Game code filter"),
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db),
+) -> list[str]:
+    """Get all distinct card types.
+
+    Requires X-Tenant-ID header for authorization.
+    """
+    log_ctx = ctx.log_context()
+
+    # Get game_id if game_code is provided
+    game_id = None
+    if game_code:
+        game_result = await db.execute(select(Game).where(Game.code == game_code))
+        game = game_result.scalar_one_or_none()
+        if not game:
+            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
+        game_id = game.id
+
+    repo = CatalogRepository(db)
+    types = await repo.get_distinct_types(game_id)
+
+    logger.debug(f"Retrieved {len(types)} types", extra=log_ctx)
+    return types

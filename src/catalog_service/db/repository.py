@@ -49,8 +49,17 @@ class CatalogRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def search_by_name(self, game_id: UUID, name: str, limit: int = 10) -> list[CatalogItem]:
-        """Search catalog items by name (using pg_trgm fuzzy matching)."""
+    async def search_by_name(
+        self, game_id: UUID, name: str, limit: int = 10, offset: int = 0
+    ) -> list[CatalogItem]:
+        """Search catalog items by name (using pg_trgm fuzzy matching).
+
+        Args:
+            game_id: UUID of the game
+            name: Name to search for (fuzzy matching)
+            limit: Maximum number of results (default: 10)
+            offset: Number of results to skip (default: 0)
+        """
         # Use pg_trgm similarity search
         stmt = (
             select(CatalogItem)
@@ -58,6 +67,7 @@ class CatalogRepository:
             .where(CatalogItem.canonical_name.op("%>")(name))  # pg_trgm similarity operator
             .order_by(CatalogItem.canonical_name.op("<->>")(name))  # pg_trgm distance
             .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
@@ -234,3 +244,73 @@ class CatalogRepository:
         stmt = delete(CatalogItem).where(CatalogItem.game_id == game_id)
         result = await self._session.execute(stmt)
         return result.rowcount
+
+    async def get_distinct_sets(self, game_id: UUID | None = None) -> list[dict]:
+        """Get all distinct sets with card counts."""
+        from sqlalchemy import func
+
+        stmt = (
+            select(
+                CatalogItem.set_code,
+                func.count().label("card_count"),
+            )
+            .group_by(CatalogItem.set_code)
+        )
+
+        if game_id:
+            stmt = stmt.where(CatalogItem.game_id == game_id)
+
+        stmt = stmt.order_by(CatalogItem.set_code)
+
+        result = await self._session.execute(stmt)
+        return [
+            {
+                "code": row.set_code,
+                "card_count": row.card_count,
+            }
+            for row in result.all()
+        ]
+
+    async def get_distinct_rarities(self, game_id: UUID | None = None) -> list[str]:
+        """Get all distinct rarity values."""
+        stmt = select(CatalogItem.rarity).distinct().order_by(CatalogItem.rarity)
+
+        if game_id:
+            stmt = stmt.where(CatalogItem.game_id == game_id)
+
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_distinct_types(self, game_id: UUID | None = None) -> list[str]:
+        """Get distinct card types from type_line.
+
+        Extracts main card types from type_line (before "—" if present).
+        """
+        stmt = select(CatalogItem.type_line).distinct().where(CatalogItem.type_line.isnot(None))
+
+        if game_id:
+            stmt = stmt.where(CatalogItem.game_id == game_id)
+
+        result = await self._session.execute(stmt)
+        types_set = set()
+
+        for type_line in result.scalars().all():
+            if type_line:
+                # Extract types (first word(s) before "—")
+                if "—" in type_line:
+                    main_types = type_line.split("—")[0].strip()
+                else:
+                    main_types = type_line.strip()
+
+                # Split by " // " for double-faced cards and by space
+                for part in main_types.split(" // "):
+                    # Extract main type (Creature, Instant, etc.)
+                    # Usually first word or first word before punctuation
+                    words = part.strip().split()
+                    if words:
+                        # Take first word as main type
+                        main_type = words[0].strip()
+                        if main_type and main_type not in types_set:
+                            types_set.add(main_type)
+
+        return sorted(list(types_set))

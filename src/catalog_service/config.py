@@ -29,6 +29,9 @@ class Settings(BaseServiceSettings):
     import_batch_size: int = 1000
     import_request_timeout_ms: int = 30000  # Scryfall recommends 50-75ms delay
 
+    # Observability
+    environment: str = "development"
+
     def get_nats_client_id(self) -> str:
         """Get NATS client ID, generating if not set."""
         return super().get_nats_client_id(service_name="catalog")

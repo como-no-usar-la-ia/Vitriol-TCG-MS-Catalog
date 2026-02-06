@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import signal
+import sys
 from contextlib import asynccontextmanager
 
 import click
@@ -22,15 +24,24 @@ from catalog_service.database import (
 from catalog_service.adapters.scryfall import ScryfallAdapter
 from catalog_service.db.models import Game
 from catalog_service.db.repository import CatalogRepository
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+from mtcg_common.logging import configure_logging, get_logger
+from mtcg_common.metrics import (
+    PrometheusASGIMiddleware,
+    init_metrics,
+    metrics_endpoint,
 )
-logger = logging.getLogger(__name__)
 
 settings = get_settings()
+
+# Configure structured logging
+configure_logging(
+    service_name="catalog-service",
+    environment=settings.environment if hasattr(settings, "environment") else "development",
+    log_level=settings.log_level,
+    json_format=True,
+)
+
+logger = get_logger(__name__)
 
 
 # FastAPI dependency for database session
@@ -49,12 +60,19 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager for startup/shutdown."""
     logger.info("Starting Catalog Service...")
 
+    # Initialize metrics
+    init_metrics(
+        service_name="catalog-service",
+        service_version="0.1.0",
+        environment=settings.environment if hasattr(settings, "environment") else "development",
+    )
+
     # Initialize database
     try:
         await init_db()
         logger.info("Database connection established")
     except Exception as e:
-        logger.error(f"Failed to connect to database: {e}")
+        logger.error("Failed to connect to database", error=str(e))
         raise
 
     yield
@@ -72,6 +90,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Prometheus metrics middleware (must be first)
+app.add_middleware(PrometheusASGIMiddleware, app_name="catalog-service")
+
 # Include routes with proper dependency injection
 from catalog_service.api import routes as api_routes
 
@@ -84,14 +105,13 @@ app.dependency_overrides[api_routes.get_db] = get_db
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     """Global exception handler."""
-    logger.exception(f"Unhandled exception: {exc}")
+    logger.exception("Unhandled exception", error=str(exc))
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error"},
     )
 
 
-# Health check
 @app.get("/")
 async def root():
     return {
@@ -99,6 +119,12 @@ async def root():
         "version": "0.1.0",
         "status": "running",
     }
+
+
+@app.get("/metrics")
+async def metrics():
+    """Metrics endpoint for observability."""
+    return await metrics_endpoint()
 
 
 # CLI
@@ -114,6 +140,14 @@ def cli():
 @click.option("--log-level", default=settings.log_level, help="Log level")
 def serve(host: str, port: int, log_level: str):
     """Start the Catalog Service HTTP server."""
+
+    def signal_handler(sig, frame):
+        logger.info("Received shutdown signal")
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+
     uvicorn.run(
         "catalog_service.main:app",
         host=host,
@@ -144,15 +178,17 @@ def import_catalog():
             finally:
                 await adapter.close()
 
-            logger.info(f"Fetched {len(cards)} cards from Scryfall")
+            logger.info("Fetched cards from Scryfall", count=len(cards))
 
             # Upsert to database
             repo = CatalogRepository(db)
             stats = await repo.bulk_upsert(game.id, cards)
 
             logger.info(
-                f"Import completed: {stats['created']} created, "
-                f"{stats['updated']} updated, {stats['errors']} errors"
+                "Import completed",
+                created=stats["created"],
+                updated=stats["updated"],
+                errors=stats["errors"],
             )
 
     asyncio.run(do_import())
@@ -176,7 +212,7 @@ def search(query: str, set_code: str | None):
             items = await repo.search_by_name(game.id, query, limit=10)
 
             if not items:
-                logger.info(f"No results found for: {query}")
+                logger.info("No results found", query=query)
                 return
 
             for item in items:
@@ -217,6 +253,13 @@ def run_consumer():
             handler=handler,
         )
 
+        def signal_handler(sig, frame):
+            logger.info("Received shutdown signal")
+            sys.exit(0)
+
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
+
         try:
             await consumer.start()
         except KeyboardInterrupt:
@@ -244,6 +287,13 @@ def run_outbox_relay():
             session_factory=get_db_session,
         )
 
+        def signal_handler(sig, frame):
+            logger.info("Received shutdown signal")
+            sys.exit(0)
+
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
+
         try:
             await relay.start()
         except KeyboardInterrupt:
@@ -270,6 +320,13 @@ def run_dlq_consumer():
             js=nats_service.jetstream,
             session_factory=get_db_session,
         )
+
+        def signal_handler(sig, frame):
+            logger.info("Received shutdown signal")
+            sys.exit(0)
+
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
 
         try:
             await dlq_consumer.start()

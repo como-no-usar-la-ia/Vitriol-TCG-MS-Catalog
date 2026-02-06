@@ -2,13 +2,18 @@
 
 import asyncio
 import uuid
+from collections.abc import AsyncGenerator, Generator
 from datetime import date
 from typing import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from nats.aio.client import Client as NATSClient
+from nats.js import JetStreamContext
+from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy import text
 
 from catalog_service.adapters.base import CatalogCardData
 from catalog_service.db.models import Base, Game, CatalogItem
@@ -224,3 +229,127 @@ async def cleanup_asyncio_tasks():
     if final_tasks:
         task_names = [getattr(t, "get_name", lambda: str(t))() for t in final_tasks]
         pytest.fail(f"Tasks remain after cleanup: {task_names}")
+
+
+# ================================================================================
+# Integration Test Fixtures
+# ================================================================================
+
+@pytest.fixture
+def integration_tenant_id() -> str:
+    """Generate a unique integration test tenant ID."""
+    return str(uuid.uuid4())
+
+
+@pytest.fixture
+def integration_user_id() -> str:
+    """Generate a unique integration test user ID."""
+    return f"integration-user-{uuid.uuid4()}"
+
+
+@pytest.fixture
+def integration_batch_id() -> uuid.UUID:
+    """Generate a unique integration test batch ID."""
+    return uuid.uuid4()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def verify_nats():
+    """Verify NATS is running before starting integration tests."""
+    try:
+        nc = NATSClient()
+        await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"], connect_timeout=2)
+        await nc.close()
+    except Exception as e:
+        pytest.skip(f"NATS not available: {e}")
+
+
+@pytest_asyncio.fixture(scope="session")
+async def nats_streams(verify_nats):
+    """Ensure NATS streams are created."""
+    nc = NATSClient()
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    js = nc.jetstream()
+
+    # Create S_EVT stream if not exists
+    try:
+        await js.add_stream(name="S_EVT", subjects=["evt.>"], retention="limits")
+    except Exception:
+        pass
+
+    # Create S_CMD stream if not exists
+    try:
+        await js.add_stream(name="S_CMD", subjects=["cmd.>"], retention="work")
+    except Exception:
+        pass
+
+    # Create S_DLQ stream if not exists
+    try:
+        await js.add_stream(name="S_DLQ", subjects=["dlq.>"], retention="limits")
+    except Exception:
+        pass
+
+    await nc.close()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def nats_client(nats_streams):
+    """Create NATS client for each test."""
+    nc = NATSClient()
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    yield nc
+    await nc.close()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def nats_js(nats_client):
+    """Get JetStream context."""
+    yield nats_client.jetstream()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def integration_db_session(test_engine):
+    """Create database session for integration tests."""
+    from mtcg_common_tests import purge_stream
+
+    async_session = async_sessionmaker(
+        test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async with async_session() as session:
+        # Create integration test tenant
+        tenant_id = uuid.uuid4()
+        await session.execute(text("""
+            INSERT INTO tenant (id, code, name)
+            VALUES (:tid, :code, :name)
+            ON CONFLICT (id) DO NOTHING
+        """), {"tid": str(tenant_id), "code": "integration-test", "name": "Integration Test Tenant"})
+
+        yield session
+
+        # Clean up all data after each test
+        await session.rollback()
+        from catalog_service.db.models import OutboxEvent, ProcessedEvent
+
+        await session.execute(text("DELETE FROM tenant"))
+        await session.execute(OutboxEvent.__table__.delete())
+        await session.execute(ProcessedEvent.__table__.delete())
+        await session.commit()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def clean_streams(nats_js, integration_tenant_id):
+    """Clean up test data after each test."""
+    from mtcg_common_tests import purge_stream
+
+    yield
+
+    # Purge test messages from streams
+    try:
+        await purge_stream(nats_js, "S_EVT")
+        await purge_stream(nats_js, "S_CMD")
+        await purge_stream(nats_js, "S_DLQ")
+    except Exception:
+        pass
