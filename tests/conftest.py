@@ -1,6 +1,7 @@
 """Pytest fixtures for Catalog Service tests."""
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncGenerator, Generator
 from datetime import date
@@ -17,6 +18,9 @@ from sqlalchemy import text
 
 from catalog_service.adapters.base import CatalogCardData
 from catalog_service.db.models import Base, Game, CatalogItem
+
+# Test NATS URL
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4222")
 
 
 # Sample card data for testing
@@ -258,7 +262,7 @@ async def verify_nats():
     """Verify NATS is running before starting integration tests."""
     try:
         nc = NATSClient()
-        await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"], connect_timeout=2)
+        await nc.connect(servers=[TEST_NATS_URL], connect_timeout=2)
         await nc.close()
     except Exception as e:
         pytest.skip(f"NATS not available: {e}")

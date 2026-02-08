@@ -114,7 +114,10 @@ class IngestAcceptedHandler:
             # 5. Mark event as processed
             await processed_repo.mark_processed(event.event_id, CONSUMER_NAME)
 
-            # 6. Commit transaction
+            # 6. Mark batch as completed
+            await ingestion_repo.mark_batch_completed(batch_id)
+
+            # 7. Commit transaction
             await session.commit()
 
             logger.info(

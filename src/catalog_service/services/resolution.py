@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,6 +14,9 @@ from mtcg_events.types import ResolutionReason
 from catalog_service.db.models import CatalogItem, CatalogItemExternalId
 from catalog_service.db.repository import CatalogRepository
 from catalog_service.adapters.scryfall import ScryfallAdapter
+
+if TYPE_CHECKING:
+    from catalog_service.config import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +33,62 @@ class ResolutionResult:
 
 
 class CardResolutionService:
-    """Service for resolving cards against the catalog."""
+    """Service for resolving cards against the catalog.
 
-    CONFIDENCE_THRESHOLD = 0.9  # 90% for auto-resolution
+    Configuration is loaded from Settings with the following defaults:
+    - confidence_threshold: 0.9 (90% for auto-resolution)
+    - default_game_code: "mtg"
+    - search_limit: 10
+    - max_candidates: 5
+    - max_fallback_candidates: 5
+    """
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: "Settings | None" = None,
+    ) -> None:
         self._session = session
         self._catalog_repo = CatalogRepository(session)
+
+        # Load configuration from settings or use defaults
+        if settings is not None:
+            self._confidence_threshold = settings.resolution_confidence_threshold
+            self._default_game_code = settings.resolution_default_game_code
+            self._search_limit = settings.resolution_search_limit
+            self._max_candidates = settings.resolution_max_candidates
+            self._max_fallback_candidates = settings.resolution_max_fallback_candidates
+        else:
+            # Default values for backward compatibility
+            self._confidence_threshold = 0.9
+            self._default_game_code = "mtg"
+            self._search_limit = 10
+            self._max_candidates = 5
+            self._max_fallback_candidates = 5
+
+    @property
+    def CONFIDENCE_THRESHOLD(self) -> float:
+        """Confidence threshold for auto-resolution (deprecated: use _confidence_threshold)."""
+        return self._confidence_threshold
 
     async def resolve(
         self,
         raw_text: str,
-        game_code: str = "mtg",
+        game_code: str = "",
     ) -> ResolutionResult:
         """Resolve a card from raw text.
 
         Args:
             raw_text: Raw card name or identifier
-            game_code: Game code (mtg, pokemon, etc.)
+            game_code: Game code (mtg, pokemon, etc.). Defaults to configured default.
 
         Returns:
             ResolutionResult with resolution status
         """
+        # Use default game code if not provided
+        if not game_code:
+            game_code = self._default_game_code
+
         # Get game_id from game code
         game_id = await self._get_game_id(game_code)
         if not game_id:
@@ -63,7 +101,7 @@ class CardResolutionService:
         items = await self._catalog_repo.search_by_name(
             game_id=game_id,
             name=raw_text,
-            limit=10,
+            limit=self._search_limit,
         )
 
         if not items:
@@ -85,7 +123,7 @@ class CardResolutionService:
 
         # Ambiguous - return candidates
         candidates = self._create_candidates(items, raw_text)
-        if candidates and candidates[0].confidence >= self.CONFIDENCE_THRESHOLD:
+        if candidates and candidates[0].confidence >= self._confidence_threshold:
             # Top candidate is confident enough
             item = next((i for i in items if str(i.id) == candidates[0].catalog_card_id), None)
             if item:
@@ -130,7 +168,7 @@ class CardResolutionService:
         query_lower = query.lower()
         candidates = []
 
-        for item in items[:5]:  # Max 5 candidates
+        for item in items[: self._max_candidates]:
             confidence = self._calculate_confidence(query_lower, item.canonical_name.lower())
             candidates.append(
                 CandidateCard(
@@ -181,7 +219,7 @@ class CardResolutionService:
                     set_code=r.get("set", ""),
                     confidence=0.8,
                 )
-                for r in results[:5]
+                for r in results[: self._max_fallback_candidates]
             ]
 
             return ResolutionResult(

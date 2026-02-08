@@ -264,6 +264,7 @@ class TestIngestAcceptedHandler:
             mock_ingestion_repo.mark_resolved = AsyncMock()
             mock_ingestion_repo.mark_unresolved = AsyncMock()
             mock_ingestion_repo.mark_failed = AsyncMock()
+            mock_ingestion_repo.mark_batch_completed = AsyncMock()
             mock_ingestion_repo_cls.return_value = mock_ingestion_repo
 
             # Setup outbox repo
@@ -412,6 +413,7 @@ class TestIngestAcceptedHandler:
             mock_ingestion_repo.get_game_code_for_ingestion = AsyncMock(return_value="mtg")
             mock_ingestion_repo.get_pending_items = AsyncMock(return_value=[mock_item])
             mock_ingestion_repo.mark_failed = AsyncMock()
+            mock_ingestion_repo.mark_batch_completed = AsyncMock()
             mock_ingestion_repo_cls.return_value = mock_ingestion_repo
 
             # Setup outbox repo
@@ -524,6 +526,7 @@ class TestIngestAcceptedHandler:
             mock_ingestion_repo.mark_resolved = AsyncMock()
             mock_ingestion_repo.mark_unresolved = AsyncMock()
             mock_ingestion_repo.mark_failed = AsyncMock()
+            mock_ingestion_repo.mark_batch_completed = AsyncMock()
             mock_ingestion_repo_cls.return_value = mock_ingestion_repo
 
             # Setup outbox repo
@@ -634,6 +637,7 @@ class TestIngestAcceptedHandler:
             mock_ingestion_repo.get_game_code_for_ingestion = AsyncMock(return_value="mtg")
             mock_ingestion_repo.get_pending_items = AsyncMock(return_value=[mock_item])
             mock_ingestion_repo.mark_unresolved = AsyncMock()
+            mock_ingestion_repo.mark_batch_completed = AsyncMock()
             mock_ingestion_repo_cls.return_value = mock_ingestion_repo
 
             # Setup outbox repo

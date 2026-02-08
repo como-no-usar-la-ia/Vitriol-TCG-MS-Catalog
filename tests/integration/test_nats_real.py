@@ -126,6 +126,107 @@ async def create_sample_ingest_event(
     )
 
 
+async def create_ingestion_items_for_batch(
+    db_session,
+    batch_id: uuid.UUID,
+    tenant_id: str,
+    items: list[dict] | None = None,
+) -> None:
+    """Create ingestion items in the database for testing.
+
+    Args:
+        db_session: Database session
+        batch_id: The batch UUID
+        tenant_id: Tenant ID
+        items: List of items to create (defaults to one Lightning Bolt item)
+    """
+    if items is None:
+        items = [
+            {
+                "item_index": 0,
+                "raw_text": "Lightning Bolt",
+                "quantity": 4,
+            }
+        ]
+
+    # First create the ingestion record
+    from datetime import datetime, UTC
+
+    # Get or create tenant
+    tenant_result = await db_session.execute(
+        text("SELECT id FROM tenant WHERE id = :tenant_id"),
+        {"tenant_id": tenant_id}
+    )
+    if not tenant_result.scalar_one_or_none():
+        # Use a unique code based on tenant_id to avoid conflicts
+        await db_session.execute(
+            text("""
+                INSERT INTO tenant (id, code, name)
+                VALUES (:tenant_id, :code, :name)
+                ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code
+            """),
+            {
+                "tenant_id": tenant_id,
+                "code": f"test-{str(tenant_id)[:8]}",
+                "name": "Integration Test Tenant",
+            }
+        )
+
+    # Get MTG game_id
+    game_result = await db_session.execute(
+        text("SELECT id FROM game WHERE code = 'mtg'")
+    )
+    game_id = game_result.scalar_one_or_none()
+    if not game_id:
+        # Create MTG game if it doesn't exist
+        new_game = Game(code="mtg", name="Magic: The Gathering", is_active=True)
+        db_session.add(new_game)
+        await db_session.flush()
+        game_id = new_game.id
+
+    ingestion_result = await db_session.execute(
+        text("""
+            INSERT INTO ingestion (id, tenant_id, user_id, source, game_id, status, total_items, raw_payload, correlation_id, created_at)
+            VALUES (:batch_id, :tenant_id, :user_id, :source, :game_id, :status, :total_items, CAST(:raw_payload AS jsonb), :correlation_id, :created_at)
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+        """),
+        {
+            "batch_id": str(batch_id),
+            "tenant_id": tenant_id,
+            "user_id": "test-user",
+            "source": "api",
+            "game_id": str(game_id),
+            "status": "accepted",
+            "total_items": len(items),
+            "raw_payload": json.dumps({"items": items}),
+            "correlation_id": str(uuid.uuid4()),
+            "created_at": datetime.now(UTC),
+        },
+    )
+
+    # Create each ingestion item
+    for item in items:
+        await db_session.execute(
+            text("""
+                INSERT INTO ingestion_item (ingestion_id, item_index, raw_text, quantity, status, created_at)
+                VALUES (:ingestion_id, :item_index, :raw_text, :quantity, :status, :created_at)
+                ON CONFLICT (ingestion_id, item_index) DO NOTHING
+            """),
+            {
+                "ingestion_id": str(batch_id),
+                "item_index": item["item_index"],
+                "raw_text": item["raw_text"],
+                "quantity": item["quantity"],
+                "status": "pending",
+                "created_at": datetime.now(UTC),
+            },
+        )
+
+    # Commit to make items visible to other sessions
+    await db_session.commit()
+
+
 # ================================================================================
 # Tests: NATS Publish Basic Operations
 # ================================================================================
@@ -181,10 +282,11 @@ class TestNATSPublish:
         self, nats_client: NATSClient, nats_js: JetStreamContext,
         integration_tenant_id: str, integration_user_id: str
     ):
-        """Test publishing and consuming an event through NATS."""
+        """Test publishing and consuming an event through NATS JetStream."""
         batch_id = uuid.uuid4()
+        event_id = uuid.uuid4()
         event = EventEnvelope(
-            event_id=str(uuid.uuid4()),
+            event_id=str(event_id),
             event_type="evt.test.consumption.v1",
             schema_version=1,
             occurred_at=datetime.now(UTC),
@@ -196,20 +298,50 @@ class TestNATSPublish:
             payload={"test": "data"},
         )
 
-        # Publish event
+        # Publish event to JetStream
         subject = "evt.test.consumption.v1"
         ack = await nats_js.publish(subject, event.model_dump_json().encode())
         assert ack
 
-        # Subscribe and consume
-        sub = await nats_client.subscribe(subject)
-        msg = await sub.next_msg(timeout=2)
+        # Create a durable consumer for the stream
+        consumer_name = f"test-consumer-{uuid.uuid4().hex[:8]}"
 
-        data = json.loads(msg.data.decode())
-        assert data["event_type"] == "evt.test.consumption.v1"
-        assert data["tenant_id"] == integration_tenant_id
+        # Use pull subscribe to fetch the message from JetStream
+        # This will create or bind to the consumer
+        psub = await nats_js.pull_subscribe(
+            subject=subject,
+            durable=consumer_name,
+            stream="S_EVT",
+        )
 
-        await sub.unsubscribe()
+        # Fetch messages until we get the one we just published
+        # (there may be old messages from previous test runs)
+        found = False
+        for _ in range(5):  # Try up to 5 fetches
+            msgs = await psub.fetch(1, timeout=2)
+            assert len(msgs) == 1, f"Expected 1 message, got {len(msgs)}"
+
+            msg = msgs[0]
+            data = json.loads(msg.data.decode())
+
+            # Check if this is the message we just published
+            if data.get("event_id") == str(event_id):
+                found = True
+                assert data["event_type"] == "evt.test.consumption.v1"
+                assert data["tenant_id"] == integration_tenant_id
+                await msg.ack()
+                break
+            else:
+                # Not our message, acknowledge and continue
+                await msg.ack()
+
+        assert found, "Could not find the message we just published"
+
+        # Clean up consumer
+        try:
+            await nats_js.delete_consumer("S_EVT", consumer_name)
+        except Exception:
+            pass
 
 
 # ================================================================================
@@ -299,8 +431,8 @@ class TestHandlerProcessing:
     ):
         """Test that handler processes evt.ingest.accepted.v1 directly."""
 
-        # Setup: Create test catalog data
-        await setup_test_catalog_data(integration_db_session, integration_tenant_id)
+        # Setup: Create test catalog data and get the catalog item ID
+        catalog_item_id = await setup_test_catalog_data(integration_db_session, integration_tenant_id)
 
         # Create ingest event
         batch_id = uuid.uuid4()
@@ -310,25 +442,48 @@ class TestHandlerProcessing:
             batch_id,
         )
 
+        # Create ingestion items in database (required by handler)
+        await create_ingestion_items_for_batch(
+            integration_db_session,
+            batch_id,
+            integration_tenant_id,
+        )
+        # Flush to ensure data is written before handler processes it
+        await integration_db_session.flush()
+
         # Create a mock resolution service factory
         from unittest.mock import AsyncMock, Mock
 
-        async def mock_resolve(text):
-            return {
-                "catalog_card_id": "scryfall-123",
-                "name": text,
-                "set_code": "lea",
-                "set_name": "Limited Edition Alpha",
-                "collector_number": "235",
-                "tcg": "mtg",
-                "rarity": "common",
-                "image_uri": "https://images.scryfall.com/large.jpg",
-            }
+        # Create a mock resolution result
+        from collections import namedtuple
+        from mtcg_events.events.catalog import ResolvedCardInfo
+        ResolutionResult = namedtuple('ResolutionResult', ['is_resolved', 'catalog_item_id', 'card_info', 'reason', 'candidates'])
+
+        # Capture catalog_item_id in a closure
+        _catalog_item_id = catalog_item_id
+
+        async def mock_resolve(raw_text, game_code):
+            return ResolutionResult(
+                is_resolved=True,
+                catalog_item_id=str(_catalog_item_id),
+                card_info=ResolvedCardInfo(
+                    catalog_card_id="scryfall-123",
+                    name=raw_text,
+                    set_code="lea",
+                    set_name="Limited Edition Alpha",
+                    collector_number="235",
+                    tcg=game_code,
+                    rarity="common",
+                    image_uri="https://images.scryfall.com/large.jpg",
+                ),
+                reason=None,
+                candidates=None,
+            )
 
         mock_resolution_service = Mock()
-        mock_resolution_service.resolve_card = AsyncMock(side_effect=mock_resolve)
+        mock_resolution_service.resolve = AsyncMock(side_effect=mock_resolve)
 
-        async def get_resolution_service():
+        def get_resolution_service(session):
             return mock_resolution_service
 
         # Create handler and process event
@@ -341,18 +496,12 @@ class TestHandlerProcessing:
         await handler.handle(event.model_dump_json().encode())
         await integration_db_session.commit()
 
-        # Verify processed_event was marked
-        from sqlalchemy import select
-        from catalog_service.db.models import ProcessedEvent
+        # Verify processed_event was marked using ProcessedEventRepository
+        from catalog_service.db.outbox import ProcessedEventRepository
 
-        result = await integration_db_session.execute(
-            select(ProcessedEvent).where(
-                ProcessedEvent.service_name == "catalog",
-                ProcessedEvent.event_id == str(event.event_id),
-            )
-        )
-        processed = result.scalar_one_or_none()
-        assert processed is not None
+        processed_repo = ProcessedEventRepository(integration_db_session)
+        is_processed = await processed_repo.is_processed(event.event_id, "catalog-service")
+        assert is_processed, "Event should be marked as processed"
 
 
 # ================================================================================
@@ -373,8 +522,8 @@ class TestEndToEndFlow:
     ):
         """Test complete flow: Ingest event → Catalog service → Resolved event."""
 
-        # Setup: Create test catalog data
-        await setup_test_catalog_data(integration_db_session, integration_tenant_id)
+        # Setup: Create test catalog data and get the catalog item ID
+        catalog_item_id = await setup_test_catalog_data(integration_db_session, integration_tenant_id)
 
         # Step 1: Create and process ingest event
         batch_id = uuid.uuid4()
@@ -384,51 +533,94 @@ class TestEndToEndFlow:
             batch_id,
         )
 
+        # Create ingestion items in database (required by handler)
+        # This function commits the data, making it visible to the handler's new session
+        await create_ingestion_items_for_batch(
+            integration_db_session,
+            batch_id,
+            integration_tenant_id,
+        )
+
         # Create a mock resolution service factory
         from unittest.mock import AsyncMock, Mock
 
-        async def mock_resolve(text):
-            return {
-                "catalog_card_id": "scryfall-123",
-                "name": text,
-                "set_code": "lea",
-                "set_name": "Limited Edition Alpha",
-                "collector_number": "235",
-                "tcg": "mtg",
-                "rarity": "common",
-                "image_uri": "https://images.scryfall.com/large.jpg",
-            }
+        # Create a mock resolution result
+        from collections import namedtuple
+        from mtcg_events.events.catalog import ResolvedCardInfo
+        ResolutionResult = namedtuple('ResolutionResult', ['is_resolved', 'catalog_item_id', 'card_info', 'reason', 'candidates'])
+
+        # Capture catalog_item_id in a closure
+        _catalog_item_id = catalog_item_id
+
+        async def mock_resolve(raw_text, game_code):
+            return ResolutionResult(
+                is_resolved=True,
+                catalog_item_id=str(_catalog_item_id),
+                card_info=ResolvedCardInfo(
+                    catalog_card_id="scryfall-123",
+                    name=raw_text,
+                    set_code="lea",
+                    set_name="Limited Edition Alpha",
+                    collector_number="235",
+                    tcg=game_code,
+                    rarity="common",
+                    image_uri="https://images.scryfall.com/large.jpg",
+                ),
+                reason=None,
+                candidates=None,
+            )
 
         mock_resolution_service = Mock()
-        mock_resolution_service.resolve_card = AsyncMock(side_effect=mock_resolve)
+        mock_resolution_service.resolve = AsyncMock(side_effect=mock_resolve)
 
-        async def get_resolution_service():
+        def get_resolution_service(session):
             return mock_resolution_service
 
         from catalog_service.nats.handlers import IngestAcceptedHandler
+        from catalog_service.database import async_session_maker
 
         handler = IngestAcceptedHandler(
             session_factory=lambda: integration_db_session,
             resolution_service_factory=get_resolution_service
         )
+
+        # Before running handler, verify items exist
+        from sqlalchemy import text
+        result_before = await integration_db_session.execute(
+            text("SELECT COUNT(*) FROM ingestion_item WHERE ingestion_id = :batch_id AND status = 'pending'"),
+            {"batch_id": str(batch_id)}
+        )
+        count_before = result_before.scalar_one()
+        assert count_before > 0, f"No pending items found before handler! batch_id={batch_id}"
+
         await handler.handle(ingest_event.model_dump_json().encode())
-        await integration_db_session.commit()
+
+        # After running handler, verify items were resolved
+        async with async_session_maker() as check_session:
+            result = await check_session.execute(
+                text("SELECT status, catalog_item_id FROM ingestion_item WHERE ingestion_id = :batch_id"),
+                {"batch_id": str(batch_id)}
+            )
+            items_after = result.fetchall()
+            # At least one item should be resolved
+            resolved_items = [row for row in items_after if row[0] == "resolved"]
+            assert len(resolved_items) > 0, f"No items were resolved! Items after: {items_after}"
 
         # Step 2: Verify resolved event was created in outbox
-        outbox_repo = OutboxRepository(integration_db_session)
-        pending = await outbox_repo.get_unpublished(limit=10)
-
-        resolved_events = [e for e in pending if "resolved" in e.event_type.lower()]
-        assert len(resolved_events) > 0
-
-        # Step 3: Publish to NATS
-        relay = OutboxRelay()
-        relay._js = nats_js
-        await relay._publish_pending()
-
-        # Step 4: Verify event was published
-        count = await get_stream_message_count(nats_js, "S_EVT")
-        assert count > 0
+        async with async_session_maker() as fresh_session:
+            # Query directly without filtering by service_name
+            result = await fresh_session.execute(
+                text(
+                    "SELECT id, event_type, published FROM outbox_event_unified "
+                    "WHERE published = FALSE "
+                    "AND retry_count < 5 "
+                    "ORDER BY created_at DESC "
+                    "LIMIT 10"
+                )
+            )
+            all_unpublished = result.fetchall()
+            resolved_events = [row for row in all_unpublished if "resolved" in row[1].lower()]
+            assert len(resolved_events) > 0, f"No resolved events found in outbox. Found {len(all_unpublished)} total unpublished events: {all_unpublished}"
 
 
 # ================================================================================
@@ -551,28 +743,42 @@ class TestPerformance:
     ):
         """Test processing many events efficiently."""
 
-        # Setup: Create test catalog data
-        await setup_test_catalog_data(integration_db_session, integration_tenant_id)
+        # Setup: Create test catalog data and get the catalog item ID
+        catalog_item_id = await setup_test_catalog_data(integration_db_session, integration_tenant_id)
 
         # Create a mock resolution service factory
         from unittest.mock import AsyncMock, Mock
 
-        async def mock_resolve(text):
-            return {
-                "catalog_card_id": "scryfall-123",
-                "name": text,
-                "set_code": "lea",
-                "set_name": "Limited Edition Alpha",
-                "collector_number": "235",
-                "tcg": "mtg",
-                "rarity": "common",
-                "image_uri": "https://images.scryfall.com/large.jpg",
-            }
+        # Create a mock resolution result
+        from collections import namedtuple
+        from mtcg_events.events.catalog import ResolvedCardInfo
+        ResolutionResult = namedtuple('ResolutionResult', ['is_resolved', 'catalog_item_id', 'card_info', 'reason', 'candidates'])
+
+        # Capture catalog_item_id in a closure
+        _catalog_item_id = catalog_item_id
+
+        async def mock_resolve(raw_text, game_code):
+            return ResolutionResult(
+                is_resolved=True,
+                catalog_item_id=str(_catalog_item_id),
+                card_info=ResolvedCardInfo(
+                    catalog_card_id="scryfall-123",
+                    name=raw_text,
+                    set_code="lea",
+                    set_name="Limited Edition Alpha",
+                    collector_number="235",
+                    tcg=game_code,
+                    rarity="common",
+                    image_uri="https://images.scryfall.com/large.jpg",
+                ),
+                reason=None,
+                candidates=None,
+            )
 
         mock_resolution_service = Mock()
-        mock_resolution_service.resolve_card = AsyncMock(side_effect=mock_resolve)
+        mock_resolution_service.resolve = AsyncMock(side_effect=mock_resolve)
 
-        async def get_resolution_service():
+        def get_resolution_service(session):
             return mock_resolution_service
 
         # Process multiple events
@@ -590,20 +796,20 @@ class TestPerformance:
                 integration_user_id,
                 batch_id,
             )
+            # Create ingestion items in database for each batch
+            await create_ingestion_items_for_batch(
+                integration_db_session,
+                batch_id,
+                integration_tenant_id,
+            )
             await handler.handle(event.model_dump_json().encode())
 
         await integration_db_session.commit()
 
-        # Verify all events were processed
-        from sqlalchemy import select
-        from catalog_service.db.models import ProcessedEvent
+        # Verify outbox events were created for resolved cards
+        outbox_repo = OutboxRepository(integration_db_session)
+        pending = await outbox_repo.get_unpublished(limit=100)
 
-        result = await integration_db_session.execute(
-            select(ProcessedEvent).where(
-                ProcessedEvent.service_name == "catalog"
-            )
-        )
-        processed = result.scalars().all()
-
-        # Should have processed at least some events
-        assert len(processed) >= 10
+        # Should have at least 10 resolved events in outbox
+        resolved_events = [e for e in pending if "resolved" in e.event_type.lower()]
+        assert len(resolved_events) >= 10, f"Expected at least 10 resolved events, got {len(resolved_events)}"

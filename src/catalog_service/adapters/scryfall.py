@@ -38,12 +38,13 @@ class ScryfallClient:
         base_url: str = "https://api.scryfall.com",
         request_delay_ms: int = 75,
         timeout: float = 30.0,
+        user_agent: str = "MTCG-CatalogService/0.1.0",
     ) -> None:
         self._client = httpx.AsyncClient(
             base_url=base_url,
             timeout=timeout,
             headers={
-                "User-Agent": "MTCG-CatalogService/0.1.0",
+                "User-Agent": user_agent,
                 "Accept": "application/json",
             },
         )
@@ -164,8 +165,13 @@ class ScryfallAdapter(GameAdapter):
 
     GAME_ID = "mtg"  # Will be resolved to UUID from game table
 
-    def __init__(self, client: ScryfallClient | None = None) -> None:
+    def __init__(
+        self,
+        client: ScryfallClient | None = None,
+        bulk_data_type: str = "default_cards",
+    ) -> None:
         self._client = client or ScryfallClient()
+        self._bulk_data_type = bulk_data_type
         self._game_id_resolved: str | None = None
 
     @property
@@ -175,8 +181,8 @@ class ScryfallAdapter(GameAdapter):
     async def fetch_bulk_data(self) -> list[CatalogCardData]:
         """Fetch all MTG cards from Scryfall bulk data.
 
-        Uses the 'default_cards' bulk data type which contains all cards
-        including reprint sets. This is the most comprehensive option.
+        Uses the configured bulk data type (default: 'default_cards').
+        Available types: default_cards, unique_artwork, oracle_cards, etc.
 
         Returns:
             List of normalized CatalogCardData objects
@@ -184,18 +190,18 @@ class ScryfallAdapter(GameAdapter):
         # Get bulk data info to find the download URI
         bulk_info = await self._client.get_bulk_data_types()
 
-        # Find the default_cards bulk data
-        default_cards = None
+        # Find the requested bulk data type
+        target_bulk_data = None
         for item in bulk_info.get("data", []):
-            if item.get("type") == "default_cards":
-                default_cards = item
+            if item.get("type") == self._bulk_data_type:
+                target_bulk_data = item
                 break
 
-        if not default_cards:
-            raise ScryfallAPIError("Could not find 'default_cards' bulk data type")
+        if not target_bulk_data:
+            raise ScryfallAPIError(f"Could not find '{self._bulk_data_type}' bulk data type")
 
         # Download and parse
-        raw_cards = await self._client.download_bulk_data(default_cards["download_uri"])
+        raw_cards = await self._client.download_bulk_data(target_bulk_data["download_uri"])
         logger.info(f"Downloaded {len(raw_cards)} cards from Scryfall")
 
         # Normalize each card

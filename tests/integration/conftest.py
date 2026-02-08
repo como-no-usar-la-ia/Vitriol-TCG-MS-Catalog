@@ -4,6 +4,7 @@ These fixtures use a real PostgreSQL database for integration testing.
 """
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
@@ -21,7 +22,11 @@ from catalog_service.db.models import Base
 
 
 # Integration test database URL (can be overridden via env var)
-TEST_DATABASE_URL = "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+)
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4222")
 
 
 @pytest.fixture(scope="session")
@@ -168,7 +173,7 @@ async def verify_nats():
     """Verify NATS is running before starting integration tests."""
     try:
         nc = NATSClient()
-        await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"], connect_timeout=2)
+        await nc.connect(servers=[TEST_NATS_URL], connect_timeout=2)
         await nc.close()
     except Exception as e:
         pytest.skip(f"NATS not available: {e}")

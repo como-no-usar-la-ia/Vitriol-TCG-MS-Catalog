@@ -155,3 +155,90 @@ class IngestionRepository:
         )
         row = result.first()
         return row[0] if row else None
+
+    async def mark_batch_completed(self, ingestion_id: UUID) -> None:
+        """Mark ingestion batch as completed.
+
+        Updates the ingestion batch status to 'completed' and sets completed_at.
+
+        Args:
+            ingestion_id: The ingestion batch ID
+        """
+        await self._session.execute(
+            text("""
+                UPDATE ingestion
+                SET status = 'completed',
+                    status_enum = 'completed',
+                    completed_at = NOW()
+                WHERE id = :ingestion_id
+            """),
+            {"ingestion_id": str(ingestion_id)}
+        )
+        logger.info(f"Marked ingestion batch {ingestion_id} as completed")
+
+    async def mark_batch_failed(self, ingestion_id: UUID, error_code: str, error_message: str) -> None:
+        """Mark ingestion batch as failed.
+
+        Args:
+            ingestion_id: The ingestion batch ID
+            error_code: Error code
+            error_message: Error message
+        """
+        await self._session.execute(
+            text("""
+                UPDATE ingestion
+                SET status = 'failed',
+                    status_enum = 'failed',
+                    error_code = :error_code,
+                    error_message = :error_message,
+                    completed_at = NOW()
+                WHERE id = :ingestion_id
+            """),
+            {
+                "ingestion_id": str(ingestion_id),
+                "error_code": error_code,
+                "error_message": error_message,
+            }
+        )
+        logger.warning(f"Marked ingestion batch {ingestion_id} as failed: {error_code}")
+
+    async def count_total_items(self, ingestion_id: UUID) -> int:
+        """Count total items in an ingestion batch.
+
+        Args:
+            ingestion_id: The ingestion batch ID
+
+        Returns:
+            Total number of items
+        """
+        result = await self._session.execute(
+            text("""
+                SELECT COUNT(*) as total
+                FROM ingestion_item
+                WHERE ingestion_id = :ingestion_id
+            """),
+            {"ingestion_id": str(ingestion_id)}
+        )
+        row = result.first()
+        return row[0] if row else 0
+
+    async def count_processed_items(self, ingestion_id: UUID) -> int:
+        """Count processed (resolved/unresolved/failed) items in an ingestion batch.
+
+        Args:
+            ingestion_id: The ingestion batch ID
+
+        Returns:
+            Number of processed items
+        """
+        result = await self._session.execute(
+            text("""
+                SELECT COUNT(*) as processed
+                FROM ingestion_item
+                WHERE ingestion_id = :ingestion_id
+                  AND status IN ('resolved', 'unresolved', 'failed')
+            """),
+            {"ingestion_id": str(ingestion_id)}
+        )
+        row = result.first()
+        return row[0] if row else 0

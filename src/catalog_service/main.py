@@ -199,6 +199,10 @@ def import_catalog():
 @click.option("--set-code", help="Filter by set code")
 def search(query: str, set_code: str | None):
     """Search for a card by name (CLI utility)."""
+    from catalog_service.config import get_settings
+
+    settings = get_settings()
+
     async def do_search():
         async with get_db_session() as db:
             # Get MTG game record
@@ -209,7 +213,7 @@ def search(query: str, set_code: str | None):
                 return
 
             repo = CatalogRepository(db)
-            items = await repo.search_by_name(game.id, query, limit=10)
+            items = await repo.search_by_name(game.id, query, limit=settings.search_limit)
 
             if not items:
                 logger.info("No results found", query=query)
@@ -237,9 +241,12 @@ def run_consumer():
         # Initialize NATS
         nats_service = await get_nats_service()
 
+        # Get settings for resolution service
+        settings = get_settings()
+
         # Create resolution service factory
         def resolution_factory(session):
-            return CardResolutionService(session)
+            return CardResolutionService(session, settings=settings)
 
         # Create handler
         handler = IngestAcceptedHandler(
