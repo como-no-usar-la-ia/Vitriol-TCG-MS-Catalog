@@ -21,6 +21,7 @@ from catalog_service.database import (
     get_db_session,
     init_db,
 )
+from catalog_service.adapters.lairen import LairenAdapter, get_lairen_adapter
 from catalog_service.adapters.scryfall import ScryfallAdapter
 from catalog_service.db.models import Game
 from catalog_service.db.repository import CatalogRepository
@@ -157,32 +158,40 @@ def serve(host: str, port: int, log_level: str):
 
 
 @cli.command("import-catalog")
-def import_catalog():
+@click.option("--game", default="mtg", help="Game code (mtg, lairen)")
+def import_catalog(game: str):
     """Import catalog from external source (CLI utility)."""
 
     async def do_import():
-        logger.info("Starting catalog import...")
+        logger.info(f"Starting catalog import for game: {game}...")
 
         async with get_db_session() as db:
-            # Get MTG game record
-            result = await db.execute(select(Game).where(Game.code == "mtg"))
-            game = result.scalar_one_or_none()
-            if not game:
-                logger.error("Game 'mtg' not found in database")
+            # Get game record
+            result = await db.execute(select(Game).where(Game.code == game))
+            game_record = result.scalar_one_or_none()
+            if not game_record:
+                logger.error(f"Game '{game}' not found in database")
                 return
 
-            # Fetch from Scryfall
-            adapter = ScryfallAdapter()
+            # Select adapter based on game
+            if game == "mtg":
+                adapter = ScryfallAdapter()
+            elif game == "lairen":
+                adapter = get_lairen_adapter()
+            else:
+                logger.error(f"No adapter available for game: {game}")
+                return
+
             try:
                 cards = await adapter.fetch_bulk_data()
             finally:
                 await adapter.close()
 
-            logger.info("Fetched cards from Scryfall", count=len(cards))
+            logger.info(f"Fetched cards from {game} source", count=len(cards))
 
             # Upsert to database
             repo = CatalogRepository(db)
-            stats = await repo.bulk_upsert(game.id, cards)
+            stats = await repo.bulk_upsert(game_record.id, cards)
 
             logger.info(
                 "Import completed",
@@ -196,8 +205,9 @@ def import_catalog():
 
 @cli.command()
 @click.argument("query")
+@click.option("--game", default="mtg", help="Game code (mtg, lairen)")
 @click.option("--set-code", help="Filter by set code")
-def search(query: str, set_code: str | None):
+def search(query: str, game: str, set_code: str | None):
     """Search for a card by name (CLI utility)."""
     from catalog_service.config import get_settings
 
@@ -205,18 +215,18 @@ def search(query: str, set_code: str | None):
 
     async def do_search():
         async with get_db_session() as db:
-            # Get MTG game record
-            result = await db.execute(select(Game).where(Game.code == "mtg"))
-            game = result.scalar_one_or_none()
-            if not game:
-                logger.error("Game 'mtg' not found in database")
+            # Get game record
+            result = await db.execute(select(Game).where(Game.code == game))
+            game_record = result.scalar_one_or_none()
+            if not game_record:
+                logger.error(f"Game '{game}' not found in database")
                 return
 
             repo = CatalogRepository(db)
-            items = await repo.search_by_name(game.id, query, limit=settings.search_limit)
+            items = await repo.search_by_name(game_record.id, query, limit=settings.search_limit)
 
             if not items:
-                logger.info("No results found", query=query)
+                logger.info("No results found", query=query, game=game)
                 return
 
             for item in items:
