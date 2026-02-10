@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from catalog_service.adapters.base import CatalogCardData
 from catalog_service.db.models import CatalogItem, CatalogItemExternalId, utc_now
@@ -33,6 +34,7 @@ class CatalogRepository:
                 CatalogItemExternalId.source == source,
                 CatalogItemExternalId.external_id == external_id,
             )
+            .options(selectinload(CatalogItem.external_ids))
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -41,10 +43,14 @@ class CatalogRepository:
         self, game_id: UUID, set_code: str, collector_number: str
     ) -> CatalogItem | None:
         """Find a catalog item by set code and collector number."""
-        stmt = select(CatalogItem).where(
-            CatalogItem.game_id == game_id,
-            CatalogItem.set_code == set_code.lower(),
-            CatalogItem.collector_number == collector_number,
+        stmt = (
+            select(CatalogItem)
+            .where(
+                CatalogItem.game_id == game_id,
+                CatalogItem.set_code == set_code.lower(),
+                CatalogItem.collector_number == collector_number,
+            )
+            .options(selectinload(CatalogItem.external_ids))
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
