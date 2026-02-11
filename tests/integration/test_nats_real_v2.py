@@ -44,7 +44,7 @@ pytestmark = pytest.mark.integration
 async def verify_nats():
     """Verify NATS is running before starting tests."""
     try:
-        service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//localhost:4222")
+        service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
         await service.connect()
         await service.close()
         print("\n✅ NATS is running for integration tests")
@@ -55,7 +55,7 @@ async def verify_nats():
 @pytest_asyncio.fixture(scope="function")
 async def nats_service():
     """Create NATS service for each test."""
-    service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//localhost:4222")
+    service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
     await service.connect()
     yield service
     await service.close()

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalog_service.adapters.scryfall import ScryfallAdapter
+from catalog_service.adapters.scryfall import ScryfallAdapter, ScryfallAPIError
 from catalog_service.api.dependencies import RequestContext, get_request_context
 from catalog_service.db.models import CatalogItem, Game
 from catalog_service.db.repository import CatalogRepository
@@ -213,6 +213,23 @@ async def resolve_card(
     adapter = ScryfallAdapter()
     try:
         search_results = await adapter.search_by_name(request.raw_text, request.set_code)
+    except ScryfallAPIError as e:
+        # Scryfall is unavailable (firewall, timeout, etc.)
+        # Return a graceful response instead of 500 error
+        logger.warning(f"Scryfall API unavailable during resolution: {e}", extra=log_ctx)
+        return ResolveResponse(
+            found=False,
+            candidates=[],
+            message="Card resolution service temporarily unavailable"
+        )
+    except Exception as e:
+        # Log other unexpected errors
+        logger.error(f"Unexpected error during resolution: {e}", extra=log_ctx)
+        return ResolveResponse(
+            found=False,
+            candidates=[],
+            message="Card resolution failed"
+        )
     finally:
         await adapter.close()
 

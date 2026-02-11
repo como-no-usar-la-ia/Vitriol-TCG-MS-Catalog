@@ -20,7 +20,7 @@ from catalog_service.adapters.base import CatalogCardData
 from catalog_service.db.models import Base, Game, CatalogItem
 
 # Test NATS URL
-TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4222")
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
 
 
 # Sample card data for testing
@@ -272,7 +272,7 @@ async def verify_nats():
 async def nats_streams(verify_nats):
     """Ensure NATS streams are created."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222"])
     js = nc.jetstream()
 
     # Create S_EVT stream if not exists
@@ -300,7 +300,7 @@ async def nats_streams(verify_nats):
 async def nats_client(nats_streams):
     """Create NATS client for each test."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222"])
     yield nc
     await nc.close()
 
@@ -309,38 +309,6 @@ async def nats_client(nats_streams):
 async def nats_js(nats_client):
     """Get JetStream context."""
     yield nats_client.jetstream()
-
-
-@pytest_asyncio.fixture(scope="function")
-async def integration_db_session(test_engine):
-    """Create database session for integration tests."""
-    from mtcg_common_tests import purge_stream
-
-    async_session = async_sessionmaker(
-        test_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-
-    async with async_session() as session:
-        # Create integration test tenant
-        tenant_id = uuid.uuid4()
-        await session.execute(text("""
-            INSERT INTO tenant (id, code, name)
-            VALUES (:tid, :code, :name)
-            ON CONFLICT (id) DO NOTHING
-        """), {"tid": str(tenant_id), "code": "integration-test", "name": "Integration Test Tenant"})
-
-        yield session
-
-        # Clean up all data after each test
-        await session.rollback()
-        from catalog_service.db.models import OutboxEvent, ProcessedEvent
-
-        await session.execute(text("DELETE FROM tenant"))
-        await session.execute(OutboxEvent.__table__.delete())
-        await session.execute(ProcessedEvent.__table__.delete())
-        await session.commit()
 
 
 @pytest_asyncio.fixture(scope="function")

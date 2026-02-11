@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -187,8 +187,8 @@ class IngestionItem(Base):
     # 'metadata' is reserved in SQLAlchemy, use 'meta' mapped to 'metadata' column
     meta: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
 
-    # Resolution result
-    status: Mapped[str] = mapped_column(String(20), default="pending")
+    # Resolution result (0=pending, 1=resolved, 2=unresolved, 3=failed)
+    status: Mapped[int] = mapped_column(SmallInteger, default=0)
     catalog_item_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("catalog_item.id")
     )

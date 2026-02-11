@@ -26,7 +26,7 @@ TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
 )
-TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4222")
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
 
 
 @pytest.fixture(scope="session")
@@ -156,7 +156,33 @@ async def integration_cleanup_sample_data(
     await integration_db_session.execute(
         text("DELETE FROM processed_event_unified WHERE service_name = 'catalog'"),
     )
+    # Clean catalog tables (respect FK order)
+    # Delete ingestion items that reference our test catalog_item (any tenant)
+    await integration_db_session.execute(
+        text("""
+            DELETE FROM ingestion_item
+            WHERE catalog_item_id IN (
+                SELECT id FROM catalog_item WHERE set_code = 'LEA' AND collector_number = '235'
+            )
+        """),
+    )
+    # Delete ingestion items by tenant_id (remaining)
+    await integration_db_session.execute(
+        text("DELETE FROM ingestion_item WHERE ingestion_id IN (SELECT id FROM ingestion WHERE tenant_id = :t)"),
+        {"t": integration_tenant_id},
+    )
+    await integration_db_session.execute(
+        text("DELETE FROM ingestion WHERE tenant_id = :t"),
+        {"t": integration_tenant_id},
+    )
+    # Delete catalog items created for tests
+    await integration_db_session.execute(
+        text("DELETE FROM catalog_item WHERE set_code = 'LEA' AND collector_number = '235'"),
+    )
+    # Note: Do NOT delete the 'mtg' game - it's shared seed data referenced by
+    # ingestion records from other tests/tenants via FK ingestion_game_id_fkey
     # Clean outbox events by tenant_id
+    # Only clean events for this tenant (tests should use unique tenant_id for isolation)
     await integration_db_session.execute(
         text("DELETE FROM outbox_event_unified WHERE tenant_id = :t"),
         {"t": integration_tenant_id},
@@ -183,7 +209,7 @@ async def verify_nats():
 async def nats_streams(verify_nats):
     """Ensure NATS streams are created."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    await nc.connect(servers=[TEST_NATS_URL])
     js = nc.jetstream()
 
     # Create S_EVT stream if not exists
@@ -211,7 +237,7 @@ async def nats_streams(verify_nats):
 async def nats_client(nats_streams):
     """Create NATS client for each test."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//localhost:4222"])
+    await nc.connect(servers=[TEST_NATS_URL])
     yield nc
     await nc.close()
 

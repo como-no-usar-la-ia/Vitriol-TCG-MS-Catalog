@@ -21,7 +21,7 @@ class IngestionItem:
     raw_text: str
     quantity: int
     metadata: dict
-    status: str
+    status: int
     catalog_item_id: UUID | None
     candidates: list[dict]
     resolution_reason: str | None
@@ -32,10 +32,11 @@ class IngestionItem:
 class IngestionRepository:
     """Repository for ingestion_item operations."""
 
-    STATUS_PENDING = "pending"
-    STATUS_RESOLVED = "resolved"
-    STATUS_UNRESOLVED = "unresolved"
-    STATUS_FAILED = "failed"
+    # ingestion_item_status: 0=pending, 1=resolved, 2=unresolved, 3=failed
+    STATUS_PENDING = 0
+    STATUS_RESOLVED = 1
+    STATUS_UNRESOLVED = 2
+    STATUS_FAILED = 3
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -159,7 +160,7 @@ class IngestionRepository:
     async def mark_batch_completed(self, ingestion_id: UUID) -> None:
         """Mark ingestion batch as completed.
 
-        Updates the ingestion batch status to 'completed' and sets completed_at.
+        Updates the ingestion batch status to 'completed' (2) and sets completed_at.
 
         Args:
             ingestion_id: The ingestion batch ID
@@ -167,8 +168,7 @@ class IngestionRepository:
         await self._session.execute(
             text("""
                 UPDATE ingestion
-                SET status = 'completed',
-                    status_enum = 'completed',
+                SET status = 2,
                     completed_at = NOW()
                 WHERE id = :ingestion_id
             """),
@@ -187,8 +187,7 @@ class IngestionRepository:
         await self._session.execute(
             text("""
                 UPDATE ingestion
-                SET status = 'failed',
-                    status_enum = 'failed',
+                SET status = 3,
                     error_code = :error_code,
                     error_message = :error_message,
                     completed_at = NOW()
@@ -236,7 +235,7 @@ class IngestionRepository:
                 SELECT COUNT(*) as processed
                 FROM ingestion_item
                 WHERE ingestion_id = :ingestion_id
-                  AND status IN ('resolved', 'unresolved', 'failed')
+                  AND status IN (1, 2, 3)
             """),
             {"ingestion_id": str(ingestion_id)}
         )
