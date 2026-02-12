@@ -7,10 +7,23 @@ that can be manually curated from metalairen.com.ar and official sources.
 Card data sourced from:
 - https://metalairen.com.ar (community site with card images and names)
 - https://lairentcg.com.ar (official site)
+
+Usage:
+    # Automatically loads from data/lairen_cards.json if available,
+    # falls back to hardcoded cards if not
+    adapter = get_lairen_adapter()
+
+    # Or load from custom JSON file
+    adapter = LairenAdapter.from_json_file(Path("custom_cards.json"))
+
+    # Or use hardcoded cards only
+    adapter = LairenAdapter(cards_data=LAIREN_CARDS)
 """
 
+import json
 import logging
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from catalog_service.adapters.base import CatalogCardData, GameAdapter
@@ -318,14 +331,13 @@ class LairenAdapter(GameAdapter):
     from metalairen.com.ar and official sources.
 
     To update the card catalog:
-    1. Visit https://metalairen.com.ar to browse cards
-    2. Extract card names, images, and text
-    3. Add entries to the LAIREN_CARDS list above
+    1. Run the scraper: `python scripts/scrape_metalairen.py`
+    2. The adapter will automatically load from data/lairen_cards.json
+    3. Import into catalog: `catalog-service import-catalog --game lairen`
 
-    For bulk import, consider:
-    - Contacting Lairen developers (correo-redactado@example.invalid)
-    - Creating a web scraper for metalairen.com.ar (check TOS first)
-    - Building a community-sourced card database
+    Alternative methods:
+    - Manually edit LAIREN_CARDS list in this file (for small updates)
+    - Contact Lairen developers (correo-redactado@example.invalid) for official API access
     """
 
     GAME_ID = "lairen"  # Will be resolved to UUID from game table
@@ -335,8 +347,63 @@ class LairenAdapter(GameAdapter):
 
         Args:
             cards_data: Optional custom card data. Uses LAIREN_CARDS by default.
+                       If None, attempts to load from data/lairen_cards.json
         """
-        self._cards_data = cards_data or LAIREN_CARDS
+        if cards_data is None:
+            # Try to load from JSON file first
+            json_path = Path(__file__).parent.parent.parent / "data" / "lairen_cards.json"
+            if json_path.exists():
+                logger.info(f"Loading Lairen cards from {json_path}")
+                try:
+                    cards_data = self._load_from_json(json_path)
+                    logger.info(f"Loaded {len(cards_data)} cards from JSON file")
+                except Exception as e:
+                    logger.warning(f"Failed to load from JSON, using hardcoded cards: {e}")
+                    cards_data = LAIREN_CARDS
+            else:
+                logger.info("No JSON file found, using hardcoded cards")
+                cards_data = LAIREN_CARDS
+
+        self._cards_data = cards_data
+
+    @staticmethod
+    def _load_from_json(json_path: Path) -> list[dict[str, Any]]:
+        """Load cards from JSON file.
+
+        Args:
+            json_path: Path to JSON file (output of scrape_metalairen.py)
+
+        Returns:
+            List of card dictionaries
+
+        Raises:
+            ValueError: If JSON format is invalid
+        """
+        with json_path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        # Handle both formats:
+        # - Direct list of cards: [{"name": ...}, ...]
+        # - Wrapped format: {"metadata": {...}, "cards": [...]}
+        if isinstance(data, list):
+            return data
+        elif isinstance(data, dict) and "cards" in data:
+            return data["cards"]
+        else:
+            raise ValueError(f"Invalid JSON format: expected list or object with 'cards' key")
+
+    @classmethod
+    def from_json_file(cls, json_path: Path) -> "LairenAdapter":
+        """Create adapter from a JSON file.
+
+        Args:
+            json_path: Path to JSON file containing card data
+
+        Returns:
+            LairenAdapter instance with cards loaded from file
+        """
+        cards_data = cls._load_from_json(json_path)
+        return cls(cards_data=cards_data)
 
     @property
     def game_code(self) -> str:
@@ -440,5 +507,12 @@ class LairenAdapter(GameAdapter):
 
 
 def get_lairen_adapter() -> LairenAdapter:
-    """Factory function to get a Lairen adapter instance."""
+    """Factory function to get a Lairen adapter instance.
+
+    Automatically loads from data/lairen_cards.json if available,
+    falls back to hardcoded cards if not.
+
+    Returns:
+        LairenAdapter instance with card data loaded
+    """
     return LairenAdapter()

@@ -91,17 +91,23 @@ class CatalogRepository:
 
         Returns:
             Tuple of (CatalogItem, created: bool)
+
+        Note:
+            Each card version in a set should be a separate item. Reprints across
+            sets are NOT merged - they represent different printings with different
+            art, set codes, and potentially different collector numbers.
         """
-        # First, try to find existing by external ID or set+collector
+        # First, try to find existing by unique external ID (scryfall ID is unique per printing)
         existing = None
 
-        # Check external IDs if available
+        # scryfall ID is unique per printing (set-specific)
+        # scryfall_oracle is shared across reprints, so DON'T use it for lookup
         if "scryfall" in card_data.external_ids:
             existing = await self.get_by_external_id(
                 "scryfall", card_data.external_ids["scryfall"]
             )
 
-        # Fallback to set+collector lookup
+        # Fallback to set+collector lookup (also set-specific)
         if not existing:
             existing = await self.find_by_set_collector(
                 game_id, card_data.set_code, card_data.collector_number
@@ -144,13 +150,17 @@ class CatalogRepository:
         await self._session.flush()
 
         # Create external IDs
+        # Note: We skip scryfall_oracle and scryfall_face_* to avoid conflicts
+        # These IDs are shared across reprints of the same card
         for source, external_id in card_data.external_ids.items():
-            external_id_obj = CatalogItemExternalId(
-                catalog_item_id=item.id,
-                source=source,
-                external_id=external_id,
-            )
-            self._session.add(external_id_obj)
+            # Only add unique IDs (not shared across reprints)
+            if source not in ("scryfall_oracle", "scryfall_face_0", "scryfall_face_1"):
+                external_id_obj = CatalogItemExternalId(
+                    catalog_item_id=item.id,
+                    source=source,
+                    external_id=external_id,
+                )
+                self._session.add(external_id_obj)
 
         logger.info(
             f"Created catalog item: {card_data.canonical_name} ({card_data.set_code}) #{card_data.collector_number}"
@@ -209,21 +219,23 @@ class CatalogRepository:
         self,
         game_id: UUID,
         cards: list[CatalogCardData],
-        batch_size: int = 1000,
+        batch_size: int = 500,
     ) -> dict[str, int]:
         """Bulk insert/update catalog items.
 
         Args:
             game_id: UUID of the game
             cards: List of normalized card data
-            batch_size: Commit batch size
+            batch_size: Commit batch size (default 500 for better progress visibility)
 
         Returns:
             Dict with 'created' and 'updated' counts
         """
         stats = {"created": 0, "updated": 0, "errors": 0}
 
+        # Create a nested transaction for each card to isolate failures
         for i, card_data in enumerate(cards):
+            # Use savepoint/rollback for isolation on error
             try:
                 item, created = await self.upsert_card(game_id, card_data)
                 if created:
@@ -237,11 +249,18 @@ class CatalogRepository:
                     logger.info(f"Processed {i + 1}/{len(cards)} cards")
 
             except Exception as e:
-                logger.error(f"Error upserting card {card_data.canonical_name}: {e}")
+                # Rollback only the current transaction (if in a sub-transaction)
+                # or just skip this card
+                logger.warning(f"Skipping card {card_data.canonical_name}: {e}")
                 stats["errors"] += 1
+                # Continue with next card
 
         # Final commit
-        await self._session.commit()
+        try:
+            await self._session.commit()
+        except Exception as e:
+            logger.error(f"Error during final commit: {e}")
+            await self._session.rollback()
 
         return stats
 

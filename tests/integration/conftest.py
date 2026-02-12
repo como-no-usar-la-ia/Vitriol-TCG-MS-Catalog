@@ -44,8 +44,20 @@ async def integration_engine():
     Uses real PostgreSQL database. Tests should be isolated by using
     different tenant_id/user_id combinations.
     """
-    engine = create_async_engine(
-        TEST_DATABASE_URL,
+    # Use postgresql+asyncpg driver directly instead of relying on URL prefix
+    # This avoids the psycopg2 vs psycopg conflict in asyncpg 0.29.0
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.ext.asyncio import AsyncEngine
+    import sqlalchemy
+    from sqlalchemy.dialects.postgresql import asyncpg
+
+    # Get the base URL without the driver prefix
+    base_url = TEST_DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
+    base_url = base_url.replace("postgresql://", "postgresql+asyncpg://")
+
+    # Create async engine with explicit driver
+    engine: AsyncEngine = create_async_engine(
+        base_url,
         echo=False,
         poolclass=NullPool,  # Don't maintain connections between tests
     )
@@ -138,12 +150,56 @@ async def integration_cleanup_sample_data(
 ):
     """Cleanup any data created during integration test.
 
-    This fixture runs after each test to clean up data created with the
-    test's tenant_id/user_id.
+    This fixture runs BEFORE each test (setup) to clean up any leftover
+    data from previous tests, ensuring proper isolation.
     """
-    yield
+    # Cleanup data from PREVIOUS tests (setup phase)
+    # The outbox relay processes events and marks them as published,
+    # so we need to clean ALL catalog service events before each test
+    # to ensure tests start with a clean state
+    # Delete in correct order (respecting FKs)
+    # Clean poison table for catalog service
+    await integration_db_session.execute(
+        text("DELETE FROM outbox_poison_unified WHERE service_name = 'catalog'"),
+    )
+    # Clean processed events for catalog service
+    await integration_db_session.execute(
+        text("DELETE FROM processed_event_unified WHERE service_name = 'catalog'"),
+    )
+    # Clean outbox events by service_name (not just tenant_id)
+    # The outbox relay processes events from all tenants and marks them as published,
+    # so we need to clean ALL catalog service events between tests for proper isolation
+    await integration_db_session.execute(
+        text("DELETE FROM outbox_event_unified WHERE service_name = 'catalog'"),
+    )
+    # Clean catalog tables (respect FK order)
+    # Delete ingestion items that reference our test catalog_item (any tenant)
+    await integration_db_session.execute(
+        text("""
+            DELETE FROM ingestion_item
+            WHERE catalog_item_id IN (
+                SELECT id FROM catalog_item WHERE set_code = 'LEA' AND collector_number = '235'
+            )
+        """),
+    )
+    # Delete ingestion items by tenant_id (remaining)
+    await integration_db_session.execute(
+        text("DELETE FROM ingestion_item WHERE ingestion_id IN (SELECT id FROM ingestion WHERE tenant_id = :t)"),
+        {"t": integration_tenant_id},
+    )
+    await integration_db_session.execute(
+        text("DELETE FROM ingestion WHERE tenant_id = :t"),
+        {"t": integration_tenant_id},
+    )
+    # Delete catalog items created for tests
+    await integration_db_session.execute(
+        text("DELETE FROM catalog_item WHERE set_code = 'LEA' AND collector_number = '235'"),
+    )
+    # Note: Do NOT delete the 'mtg' game - it's shared seed data referenced by
+    # ingestion records from other tests/tenants via FK ingestion_game_id_fkey
+    await integration_db_session.commit()
 
-    # Cleanup data created for this test
+    yield
     # Note: Only clean unified tables (catalog uses outbox_event_unified, etc.)
     # Individual catalog tables (catalog_item, game, etc.) are cleaned by tests themselves
 
@@ -181,11 +237,11 @@ async def integration_cleanup_sample_data(
     )
     # Note: Do NOT delete the 'mtg' game - it's shared seed data referenced by
     # ingestion records from other tests/tenants via FK ingestion_game_id_fkey
-    # Clean outbox events by tenant_id
-    # Only clean events for this tenant (tests should use unique tenant_id for isolation)
+    # Clean outbox events by service_name (not just tenant_id)
+    # The outbox relay processes events from all tenants and marks them as published,
+    # so we need to clean ALL catalog service events between tests for proper isolation
     await integration_db_session.execute(
-        text("DELETE FROM outbox_event_unified WHERE tenant_id = :t"),
-        {"t": integration_tenant_id},
+        text("DELETE FROM outbox_event_unified WHERE service_name = 'catalog'"),
     )
     await integration_db_session.commit()
 
