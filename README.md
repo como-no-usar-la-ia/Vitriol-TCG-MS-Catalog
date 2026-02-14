@@ -82,9 +82,8 @@ El consumer procesa eventos `evt.ingest.accepted.v1` del Ingest Service y emite:
 | [04_HTTP_API.md](docs/04_HTTP_API.md) | Endpoints HTTP completos |
 | [05_CLI.md](docs/05_CLI.md) | Command Line Interface |
 | [06_DEVELOPMENT.md](docs/06_DEVELOPMENT.md) | Guía de desarrollo |
-| [07_NATS_IMPLEMENTATION.md](docs/07_NATS_IMPLEMENTATION.md) | Diseño NATS (implementado) |
 | [08_NATS.md](docs/08_NATS.md) | **Documentación de integración NATS** |
-| [09_NATS_ISSUES.md](docs/09_NATS_ISSUES.md) | **Issues técnicos, memory leaks y resoluciones** |
+| [IMPORTACION_LAIREN.md](IMPORTACION_LAIREN.md) | **Lairen TCG import guide** |
 
 ## 🏗️ Arquitectura
 
@@ -271,6 +270,9 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 
 ## 🚧 Estado Actual
 
+**Last Updated:** 2026-02-13
+**Tests:** 103/103 (2 pre-existing flaky: timing NATS tests)
+
 | Funcionalidad | Estado |
 |---------------|--------|
 | Cliente Scryfall API | ✅ Completo |
@@ -280,7 +282,7 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 | Búsqueda fuzzy (pg_trgm) | ✅ Completo |
 | APIs HTTP con tenant_id | ✅ Completo |
 | CLI commands | ✅ Completo |
-| Tests unitarios (74 tests) | ✅ Completo |
+| Tests unitarios + integración | ✅ 103/103 |
 | Modelos pgvector | ✅ Completo |
 | **NATS Consumer** | ✅ **Completo** |
 | **Outbox pattern** | ✅ **Completo** |
@@ -288,13 +290,15 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 | **DLQ Consumer** | ✅ **Completo** |
 | **Poison message cleanup** | ✅ **Completo** |
 | **Memory & concurrency fixes** | ✅ **Completo** |
+| **Lairen TCG support** | ✅ **Completo** |
 | Vector embeddings | ⏳ Pendiente |
 
 ## 📝 Próximos Pasos
 
-### NATS - Completado ✅
+### Completados ✅
 
-La integración NATS está implementada y completamente testeada. Ver **[08_NATS.md](docs/08_NATS.md)** para documentación completa.
+- **NATS Integration** - Implementada y completamente testeada. Ver **[08_NATS.md](docs/08_NATS.md)**
+- **Lairen TCG Support** - Web scraper + importación. Ver **[IMPORTACION_LAIREN.md](IMPORTACION_LAIREN.md)**
 
 **Tests de integración NATS completados:**
 - `tests/test_nats_consumer.py` - Tests del consumer (15 tests)
@@ -303,9 +307,9 @@ La integración NATS está implementada y completamente testeada. Ver **[08_NATS
 - `tests/test_dlq_consumer.py` - Tests del DLQ consumer (4 tests)
 - `tests/test_resolution_service.py` - Tests del resolution service (3 tests)
 
-### Posterior
+### Pendiente
 - Vector Indexer - Generar embeddings para búsqueda semántica
-- Soporte multi-TCG (Pokémon, Yu-Gi-Oh!)
+- Soporte multi-TCG adicional (Pokémon, Yu-Gi-Oh!)
 
 ## 🤝 Contribución
 

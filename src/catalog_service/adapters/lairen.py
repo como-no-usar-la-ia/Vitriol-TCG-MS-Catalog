@@ -470,11 +470,14 @@ class LairenAdapter(GameAdapter):
             "lairen": raw_card.get("collector_number", ""),
         }
 
-        # Use the card name as a unique identifier
+        # Use the card name as a unique identifier (include set_code to avoid duplicates)
         card_name = raw_card.get("name", "")
+        set_code = raw_card.get("set_code", "BASE")
+        collector_number = raw_card.get("collector_number", "000")
         if card_name:
-            # Create a slug-like ID from the name
-            external_ids["slug"] = card_name.lower().replace(" ", "-").replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+            # Create a unique slug: name-setcode-number
+            base_slug = card_name.lower().replace(" ", "-").replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+            external_ids["slug"] = f"{base_slug}-{set_code.lower()}-{collector_number}"
 
         return CatalogCardData(
             game_id=self.GAME_ID,
