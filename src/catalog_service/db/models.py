@@ -130,8 +130,8 @@ class CatalogEmbedding(Base):
 
     __tablename__ = "catalog_embedding"
 
-    # Embedding dimension for OpenAI ada-002 / text-embedding-3-small
-    EMBEDDING_DIM = 1536
+    # Embedding dimension for BGE-M3
+    EMBEDDING_DIM = 1024
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=uuid4
@@ -140,9 +140,9 @@ class CatalogEmbedding(Base):
         PG_UUID(as_uuid=True), ForeignKey("catalog_item.id", ondelete="CASCADE"), nullable=False, unique=True
     )
 
-    # Vector embedding (1536 dimensions for OpenAI embeddings)
+    # Vector embedding (1024 dimensions for BGE-M3)
     # Uses pgvector extension for efficient similarity search
-    embedding = mapped_column(Vector(1536), nullable=True)
+    embedding = mapped_column(Vector(1024), nullable=True)
 
     # Embedding metadata
     embedding_model: Mapped[str] = mapped_column(String(100), nullable=False)
