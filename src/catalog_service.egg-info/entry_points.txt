@@ -1,2 +1,0 @@
-[console_scripts]
-catalog-service = catalog_service.main:cli
