@@ -122,6 +122,19 @@ async def root():
     }
 
 
+@app.get("/health")
+async def health():
+    """Health check endpoint."""
+    from datetime import UTC, datetime
+
+    return {
+        "status": "healthy",
+        "service": "catalog-service",
+        "version": "0.1.0",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
 @app.get("/metrics")
 async def metrics():
     """Metrics endpoint for observability."""

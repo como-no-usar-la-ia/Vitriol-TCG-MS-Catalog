@@ -270,8 +270,8 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 
 ## 🚧 Estado Actual
 
-**Last Updated:** 2026-02-13
-**Tests:** 103/103 (2 pre-existing flaky: timing NATS tests)
+**Last Updated:** 2026-02-20
+**Tests:** 103/103 ✅ (integration tests fixed with NATS isolation - see [SESSION_2026-02-20.md](../../../docs/SESSION_2026-02-20.md))
 
 | Funcionalidad | Estado |
 |---------------|--------|

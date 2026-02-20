@@ -6,18 +6,15 @@ from uuid import UUID, uuid4
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+# Import shared models from mtcg_common
+from mtcg_common.db.models import Base, OutboxEvent, ProcessedEvent, OutboxPoison
 
 
 def utc_now() -> datetime:
     """Return current UTC datetime (timezone-aware)."""
     return datetime.now(UTC)
-
-
-class Base(DeclarativeBase):
-    """Base class for all models."""
-
-    pass
 
 
 class Game(Base):
@@ -36,6 +33,38 @@ class Game(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    # Relationships
+    formats: Mapped[list["GameFormat"]] = relationship("GameFormat", back_populates="game")
+
+
+class GameFormat(Base):
+    """Game format table - play formats for each game (Commander, Standard, etc.).
+
+    Maps to: game_format
+    """
+
+    __tablename__ = "game_format"
+    __table_args__ = (
+        UniqueConstraint("game_id", "code", name="uq_game_format"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    game_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("game.id"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(50), nullable=False)  # 'commander', 'standard', etc.
+    name: Mapped[str] = mapped_column(String(100), nullable=False)  # 'Commander', 'Standard', etc.
+    ruleset_version: Mapped[str | None] = mapped_column(String(20))
+    constraints: Mapped[dict] = mapped_column(JSONB, default=dict)  # deck size, card limits, etc.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    # Relationships
+    game: Mapped["Game"] = relationship("Game", back_populates="formats")
 
 
 class CatalogItem(Base):
@@ -160,48 +189,3 @@ class CatalogEmbedding(Base):
 
     # Relationships
     catalog_item: Mapped["CatalogItem"] = relationship("CatalogItem", back_populates="embedding")
-
-
-class IngestionItem(Base):
-    """Ingestion item table - individual cards being processed.
-
-    Maps to: ingestion_item
-
-    Note: This model is read-only for Catalog Service.
-    The Ingest Service owns this table.
-    """
-
-    __tablename__ = "ingestion_item"
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    ingestion_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("ingestion.id", ondelete="CASCADE"), nullable=False
-    )
-    item_index: Mapped[int] = mapped_column(Integer, nullable=False)
-
-    # Input
-    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
-    quantity: Mapped[int] = mapped_column(Integer, default=1)
-    # 'metadata' is reserved in SQLAlchemy, use 'meta' mapped to 'metadata' column
-    meta: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
-
-    # Resolution result (0=pending, 1=resolved, 2=unresolved, 3=failed)
-    status: Mapped[int] = mapped_column(SmallInteger, default=0)
-    catalog_item_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("catalog_item.id")
-    )
-
-    # For ambiguous matches
-    candidates: Mapped[list] = mapped_column(JSONB, default=list)
-    resolution_reason: Mapped[str | None] = mapped_column(String(50))
-
-    # Timestamps
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    # Unique constraint
-    __table_args__ = (
-        UniqueConstraint("ingestion_id", "item_index", name="uq_ingestion_item"),
-    )

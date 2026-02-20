@@ -7,6 +7,7 @@ from nats.js import JetStreamContext
 from nats.js.api import ConsumerConfig, AckPolicy, DeliverPolicy
 
 from catalog_service.nats.handlers import IngestAcceptedHandler
+from mtcg_common.metrics import NATSMessageTracker
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +108,15 @@ class IngestAcceptedConsumer:
         Args:
             msg: NATS message
         """
-        try:
-            await self._handler.handle(msg.data)
-            await msg.ack()
-            logger.debug("Message processed and acknowledged")
-        except Exception as e:
-            logger.exception(f"Error processing message: {e}")
-            # Negative acknowledgment with delay for retry
-            await msg.nak(delay=5)
+        subject = msg.subject or SUBJECT
+        with NATSMessageTracker("catalog", self._consumer_name, subject) as tracker:
+            try:
+                await self._handler.handle(msg.data)
+                await msg.ack()
+                tracker.success()
+                logger.debug("Message processed and acknowledged")
+            except Exception as e:
+                logger.exception(f"Error processing message: {e}")
+                tracker.error()
+                # Negative acknowledgment with delay for retry
+                await msg.nak(delay=5)

@@ -43,7 +43,7 @@ class IngestionRepository:
 
     async def get_pending_items(self, ingestion_id: UUID) -> list[IngestionItem]:
         """Get pending items for an ingestion batch."""
-        from catalog_service.db.models import IngestionItem as IngestionItemModel
+        from ingest_service.db.models import IngestionItem as IngestionItemModel
 
         stmt = select(IngestionItemModel).where(
             IngestionItemModel.ingestion_id == ingestion_id,
@@ -78,7 +78,7 @@ class IngestionRepository:
         catalog_item_id: UUID,
     ) -> None:
         """Mark item as resolved."""
-        from catalog_service.db.models import IngestionItem as IngestionItemModel
+        from ingest_service.db.models import IngestionItem as IngestionItemModel
         from catalog_service.db.models import utc_now
 
         await self._session.execute(
@@ -99,7 +99,7 @@ class IngestionRepository:
         candidates: list[dict],
     ) -> None:
         """Mark item as unresolved (ambiguous)."""
-        from catalog_service.db.models import IngestionItem as IngestionItemModel
+        from ingest_service.db.models import IngestionItem as IngestionItemModel
         from catalog_service.db.models import utc_now
 
         await self._session.execute(
@@ -120,7 +120,7 @@ class IngestionRepository:
         error_message: str,
     ) -> None:
         """Mark item as failed."""
-        from catalog_service.db.models import IngestionItem as IngestionItemModel
+        from ingest_service.db.models import IngestionItem as IngestionItemModel
         from catalog_service.db.models import utc_now
 
         await self._session.execute(

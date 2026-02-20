@@ -4,15 +4,17 @@ These tests verify the complete message flow through NATS JetStream
 using a real NATS server (not mocks).
 
 Requirements:
-- NATS server running on localhost:4222
+- NATS server running (use `make test-infra` to start isolated test NATS)
 - Streams already created (S_EVT, S_CMD, S_SYS, S_DLQ)
 
 Run with:
-    pytest tests/integration/test_nats_real.py -v
+    make test-infra  # Start test NATS
+    pytest tests/integration/test_nats_real_v2.py -v
 """
 
 import asyncio
 import json
+import os
 import uuid
 from datetime import UTC, datetime, date
 from unittest.mock import AsyncMock
@@ -35,6 +37,9 @@ from mtcg_nats_common.client import BaseNatsService
 # Mark all tests in this module as integration tests
 pytestmark = pytest.mark.integration
 
+# NATS URL for tests (isolated test NATS on port 4223)
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4223")
+
 
 # ================================================================================
 # Fixtures
@@ -44,7 +49,7 @@ pytestmark = pytest.mark.integration
 async def verify_nats():
     """Verify NATS is running before starting tests."""
     try:
-        service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
+        service = BaseNatsService(nats_url=TEST_NATS_URL)
         await service.connect()
         await service.close()
         print("\n✅ NATS is running for integration tests")
@@ -55,7 +60,7 @@ async def verify_nats():
 @pytest_asyncio.fixture(scope="function")
 async def nats_service():
     """Create NATS service for each test."""
-    service = BaseNatsService(nats_url="__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
+    service = BaseNatsService(nats_url=TEST_NATS_URL)
     await service.connect()
     yield service
     await service.close()

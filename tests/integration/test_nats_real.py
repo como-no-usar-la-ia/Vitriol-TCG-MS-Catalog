@@ -161,8 +161,8 @@ async def create_ingestion_items_for_batch(
         # Use a unique code based on tenant_id to avoid conflicts
         await db_session.execute(
             text("""
-                INSERT INTO tenant (id, code, name)
-                VALUES (:tenant_id, :code, :name)
+                INSERT INTO tenant (id, code, name, is_active)
+                VALUES (:tenant_id, :code, :name, true)
                 ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code
             """),
             {
@@ -186,8 +186,8 @@ async def create_ingestion_items_for_batch(
 
     ingestion_result = await db_session.execute(
         text("""
-            INSERT INTO ingestion (id, tenant_id, user_id, source, game_id, status, total_items, raw_payload, correlation_id, created_at)
-            VALUES (:batch_id, :tenant_id, :user_id, :source, :game_id, :status, :total_items, CAST(:raw_payload AS jsonb), :correlation_id, :created_at)
+            INSERT INTO ingestion (id, tenant_id, user_id, source, game_id, status, total_items, resolved_items, failed_items, raw_payload, correlation_id, created_at)
+            VALUES (:batch_id, :tenant_id, :user_id, :source, :game_id, :status, :total_items, 0, 0, CAST(:raw_payload AS jsonb), :correlation_id, :created_at)
             ON CONFLICT (id) DO NOTHING
             RETURNING id
         """),
@@ -209,8 +209,8 @@ async def create_ingestion_items_for_batch(
     for item in items:
         await db_session.execute(
             text("""
-                INSERT INTO ingestion_item (ingestion_id, item_index, raw_text, quantity, status, created_at)
-                VALUES (:ingestion_id, :item_index, :raw_text, :quantity, :status, :created_at)
+                INSERT INTO ingestion_item (ingestion_id, item_index, raw_text, quantity, metadata, candidates, status, created_at)
+                VALUES (:ingestion_id, :item_index, :raw_text, :quantity, '{}', '[]', :status, :created_at)
                 ON CONFLICT (ingestion_id, item_index) DO NOTHING
             """),
             {
@@ -596,31 +596,30 @@ class TestEndToEndFlow:
         await handler.handle(ingest_event.model_dump_json().encode())
 
         # After running handler, verify items were resolved
-        async with async_session_maker() as check_session:
-            result = await check_session.execute(
-                text("SELECT status, catalog_item_id FROM ingestion_item WHERE ingestion_id = :batch_id"),
-                {"batch_id": str(batch_id)}
-            )
-            items_after = result.fetchall()
-            # At least one item should be resolved
-            resolved_items = [row for row in items_after if row[0] == 1]  # ingestion_item_status: 0=pending, 1=resolved, 2=unresolved, 3=failed
-            assert len(resolved_items) > 0, f"No items were resolved! Items after: {items_after}"
+        # Use integration_db_session (same DB as handler) instead of async_session_maker (production DB)
+        result = await integration_db_session.execute(
+            text("SELECT status, catalog_item_id FROM ingestion_item WHERE ingestion_id = :batch_id"),
+            {"batch_id": str(batch_id)}
+        )
+        items_after = result.fetchall()
+        # At least one item should be resolved
+        resolved_items = [row for row in items_after if row[0] == 1]  # ingestion_item_status: 0=pending, 1=resolved, 2=unresolved, 3=failed
+        assert len(resolved_items) > 0, f"No items were resolved! Items after: {items_after}"
 
         # Step 2: Verify resolved event was created in outbox
-        async with async_session_maker() as fresh_session:
-            # Query directly without filtering by service_name
-            result = await fresh_session.execute(
-                text(
-                    "SELECT id, event_type, published FROM outbox_event_unified "
-                    "WHERE published = FALSE "
-                    "AND retry_count < 5 "
-                    "ORDER BY created_at DESC "
-                    "LIMIT 10"
-                )
+        # Use integration_db_session (same DB as handler)
+        result = await integration_db_session.execute(
+            text(
+                "SELECT id, event_type, published FROM outbox_event_unified "
+                "WHERE published = FALSE "
+                "AND retry_count < 5 "
+                "ORDER BY created_at DESC "
+                "LIMIT 10"
             )
-            all_unpublished = result.fetchall()
-            resolved_events = [row for row in all_unpublished if "resolved" in row[1].lower()]
-            assert len(resolved_events) > 0, f"No resolved events found in outbox. Found {len(all_unpublished)} total unpublished events: {all_unpublished}"
+        )
+        all_unpublished = result.fetchall()
+        resolved_events = [row for row in all_unpublished if "resolved" in row[1].lower()]
+        assert len(resolved_events) > 0, f"No resolved events found in outbox. Found {len(all_unpublished)} total unpublished events: {all_unpublished}"
 
 
 # ================================================================================

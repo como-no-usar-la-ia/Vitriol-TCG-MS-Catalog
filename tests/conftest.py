@@ -19,8 +19,8 @@ from sqlalchemy import text
 from catalog_service.adapters.base import CatalogCardData
 from catalog_service.db.models import Base, Game, CatalogItem
 
-# Test NATS URL
-TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222")
+# Test NATS URL (isolated test NATS on port 4223)
+TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4223")
 
 
 # Sample card data for testing
@@ -272,7 +272,7 @@ async def verify_nats():
 async def nats_streams(verify_nats):
     """Ensure NATS streams are created."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222"])
+    await nc.connect(servers=[TEST_NATS_URL])
     js = nc.jetstream()
 
     # Create S_EVT stream if not exists
@@ -300,7 +300,7 @@ async def nats_streams(verify_nats):
 async def nats_client(nats_streams):
     """Create NATS client for each test."""
     nc = NATSClient()
-    await nc.connect(servers=["__REDACTADO_NATS_USER_PASS__//mtcg:__REDACTADO_NATS_PASSWORD__@localhost:4222"])
+    await nc.connect(servers=[TEST_NATS_URL])
     yield nc
     await nc.close()
 
