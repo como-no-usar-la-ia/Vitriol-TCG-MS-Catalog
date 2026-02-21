@@ -62,9 +62,7 @@ async def integration_engine():
         poolclass=NullPool,  # Don't maintain connections between tests
     )
 
-    # Ensure all tables exist
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # Schema is managed by Alembic migrations, not by tests
 
     yield engine
 

@@ -1,15 +1,35 @@
-"""SQLAlchemy models for catalog tables."""
+"""SQLAlchemy models for Catalog Service.
 
-from datetime import UTC, date, datetime
+This service owns the catalog data and imports shared models from mtcg_common.
+Only Catalog-specific models are defined here.
+
+WHY CatalogEmbedding is defined here (not in mtcg-common):
+- CatalogEmbedding uses pgvector.sqlalchemy.Vector type for the embedding column
+- pgvector is only installed in services that need it (Catalog, Vector)
+- If defined in mtcg-common, services without pgvector (like Search) would fail to import
+- This is a deliberate design decision to avoid forcing pgvector dependency on all services
+
+Models defined locally:
+- CatalogEmbedding: Vector embeddings (requires pgvector)
+"""
+
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 # Import shared models from mtcg_common
 from mtcg_common.db.models import Base, OutboxEvent, ProcessedEvent, OutboxPoison
+from mtcg_common.db.catalog import (
+    Game,
+    GameFormat,
+    CatalogItem,
+    CatalogItemExternalId,
+)
 
 
 def utc_now() -> datetime:
@@ -17,149 +37,27 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class Game(Base):
-    """Game table - TCG types (MTG, Pokémon, Yu-Gi-Oh!).
-
-    Maps to: game
-    """
-
-    __tablename__ = "game"
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    code: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-    # Relationships
-    formats: Mapped[list["GameFormat"]] = relationship("GameFormat", back_populates="game")
-
-
-class GameFormat(Base):
-    """Game format table - play formats for each game (Commander, Standard, etc.).
-
-    Maps to: game_format
-    """
-
-    __tablename__ = "game_format"
-    __table_args__ = (
-        UniqueConstraint("game_id", "code", name="uq_game_format"),
-    )
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    game_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("game.id"), nullable=False
-    )
-    code: Mapped[str] = mapped_column(String(50), nullable=False)  # 'commander', 'standard', etc.
-    name: Mapped[str] = mapped_column(String(100), nullable=False)  # 'Commander', 'Standard', etc.
-    ruleset_version: Mapped[str | None] = mapped_column(String(20))
-    constraints: Mapped[dict] = mapped_column(JSONB, default=dict)  # deck size, card limits, etc.
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-    # Relationships
-    game: Mapped["Game"] = relationship("Game", back_populates="formats")
-
-
-class CatalogItem(Base):
-    """Catalog item table - global card repository.
-
-    Maps to: catalog_item
-    """
-
-    __tablename__ = "catalog_item"
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    game_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-
-    # Card identification
-    canonical_name: Mapped[str] = mapped_column(String(300), nullable=False)
-    set_code: Mapped[str] = mapped_column(String(20), nullable=False)
-    collector_number: Mapped[str] = mapped_column(String(20), nullable=False)
-
-    # Card details
-    rarity: Mapped[str | None] = mapped_column(String(20))
-    type_line: Mapped[str | None] = mapped_column(String(300))
-    oracle_text: Mapped[str | None] = mapped_column(Text)
-    mana_cost: Mapped[str | None] = mapped_column(String(100))
-    cmc: Mapped[float | None] = mapped_column(Numeric(10, 2))
-
-    # Game-specific attributes (flexible schema)
-    attributes: Mapped[dict] = mapped_column(JSONB, default=dict)
-
-    # Images
-    image_uri: Mapped[str | None] = mapped_column(Text)
-    image_uri_small: Mapped[str | None] = mapped_column(Text)
-
-    # Metadata
-    released_at: Mapped[date | None] = mapped_column(Date)
-    is_reprint: Mapped[bool] = mapped_column(Boolean, default=False)
-    is_digital: Mapped[bool] = mapped_column(Boolean, default=False)
-
-    # Timestamps
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-    # Unique constraint
-    __table_args__ = (
-        UniqueConstraint("game_id", "set_code", "collector_number", name="uq_catalog_item"),
-    )
-
-    # Relationships
-    external_ids: Mapped[list["CatalogItemExternalId"]] = relationship(
-        "CatalogItemExternalId", back_populates="catalog_item", cascade="all, delete-orphan"
-    )
-    embedding: Mapped["CatalogEmbedding"] = relationship(
-        "CatalogEmbedding", back_populates="catalog_item", uselist=False, cascade="all, delete-orphan"
-    )
-
-
-class CatalogItemExternalId(Base):
-    """External IDs for catalog items (Scryfall, TCGPlayer, etc.).
-
-    Maps to: catalog_item_external_id
-    """
-
-    __tablename__ = "catalog_item_external_id"
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    catalog_item_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("catalog_item.id", ondelete="CASCADE"), nullable=False
-    )
-    source: Mapped[str] = mapped_column(String(50), nullable=False)  # 'scryfall', 'tcgplayer', etc.
-    external_id: Mapped[str] = mapped_column(String(200), nullable=False)
-    external_uri: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-    # Unique constraints
-    __table_args__ = (
-        UniqueConstraint("catalog_item_id", "source", name="uq_catalog_item_external_id_item"),
-        UniqueConstraint("source", "external_id", name="uq_catalog_item_external_id_source"),
-    )
-
-    # Relationships
-    catalog_item: Mapped["CatalogItem"] = relationship("CatalogItem", back_populates="external_ids")
+# Note: CatalogItem is imported directly from mtcg_common.db.catalog
+# We do NOT subclass it to avoid SQLAlchemy "multiple classes for same table" error
+# Catalog Service is the owner but uses the shared model
 
 
 class CatalogEmbedding(Base):
     """Vector embeddings for semantic search.
 
+    WHY THIS MODEL IS DEFINED LOCALLY (not in mtcg-common):
+    - The 'embedding' column uses pgvector.sqlalchemy.Vector type
+    - pgvector is only installed in Catalog and Vector services
+    - Other services (Search, BFF, etc.) don't have pgvector and would fail on import
+    - This allows shared catalog models without forcing pgvector on all services
+
     Maps to: catalog_embedding
     """
 
     __tablename__ = "catalog_embedding"
+    __table_args__ = {'extend_existing': True}  # Allow multiple definitions for Alembic
 
-    # Embedding dimension for BGE-M3
+    # Embedding dimension for multilingual-e5-large
     EMBEDDING_DIM = 1024
 
     id: Mapped[UUID] = mapped_column(
@@ -169,9 +67,9 @@ class CatalogEmbedding(Base):
         PG_UUID(as_uuid=True), ForeignKey("catalog_item.id", ondelete="CASCADE"), nullable=False, unique=True
     )
 
-    # Vector embedding (1024 dimensions for BGE-M3)
-    # Uses pgvector extension for efficient similarity search
-    embedding = mapped_column(Vector(1024), nullable=True)
+    # Vector embedding (1024 dimensions for multilingual-e5-large)
+    # Requires pgvector extension
+    embedding: Mapped[Any] = mapped_column(Vector(1024), nullable=True)
 
     # Embedding metadata
     embedding_model: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -187,5 +85,26 @@ class CatalogEmbedding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
-    # Relationships
-    catalog_item: Mapped["CatalogItem"] = relationship("CatalogItem", back_populates="embedding")
+    # Relationships - unidirectional (no back_populates in CatalogItem)
+    # This avoids the need to define the relationship in mtcg-common
+    catalog_item: Mapped["CatalogItem"] = relationship(
+        "CatalogItem",
+        foreign_keys=[catalog_item_id],
+        lazy="joined",  # Eager load for Catalog Service
+    )
+
+
+__all__ = [
+    # Shared infrastructure models
+    "Base",
+    "OutboxEvent",
+    "ProcessedEvent",
+    "OutboxPoison",
+    # Catalog models (from mtcg-common)
+    "Game",
+    "GameFormat",
+    "CatalogItem",
+    "CatalogItemExternalId",
+    # Catalog models (defined locally due to pgvector)
+    "CatalogEmbedding",
+]
