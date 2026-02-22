@@ -152,7 +152,8 @@ class CardResolutionService:
             is_resolved=True,
             catalog_item_id=item.id,
             card_info=ResolvedCardInfo(
-                catalog_card_id=str(item.id),
+                catalog_item_id=str(item.id),
+                catalog_card_id=str(item.id),  # Same as catalog_item_id for backward compat
                 name=item.canonical_name,
                 set_code=item.set_code,
                 set_name=set_name,
