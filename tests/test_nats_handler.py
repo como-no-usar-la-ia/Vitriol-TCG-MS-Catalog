@@ -200,7 +200,9 @@ class TestIngestAcceptedHandler:
         from catalog_service.services.resolution import ResolutionReason
         from mtcg_events.events.catalog import ResolvedCardInfo
 
+        _catalog_item_id_fix = uuid.uuid4()
         mock_card_info = ResolvedCardInfo(
+            catalog_item_id=str(_catalog_item_id_fix),
             catalog_card_id=str(uuid.uuid4()),
             name="Lightning Bolt",
             set_code="m10",
@@ -217,7 +219,7 @@ class TestIngestAcceptedHandler:
 
         mock_resolution = ResolutionResult(
             is_resolved=True,
-            catalog_item_id=uuid.uuid4(),
+            catalog_item_id=_catalog_item_id_fix,
             card_info=mock_card_info,
             reason=None,
             candidates=None,
@@ -462,7 +464,9 @@ class TestIngestAcceptedHandler:
         from catalog_service.services.resolution import ResolutionReason
         from mtcg_events.events.catalog import ResolvedCardInfo
 
+        _catalog_item_id_fix = uuid.uuid4()
         mock_card_info = ResolvedCardInfo(
+            catalog_item_id=str(_catalog_item_id_fix),
             catalog_card_id=str(uuid.uuid4()),
             name="Lightning Bolt",
             set_code="m10",
@@ -479,7 +483,7 @@ class TestIngestAcceptedHandler:
 
         mock_resolution = ResolutionResult(
             is_resolved=True,
-            catalog_item_id=uuid.uuid4(),
+            catalog_item_id=_catalog_item_id_fix,
             card_info=mock_card_info,
             reason=None,
             candidates=None,

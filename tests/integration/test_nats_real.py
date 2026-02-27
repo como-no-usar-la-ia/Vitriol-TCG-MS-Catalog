@@ -557,6 +557,7 @@ class TestEndToEndFlow:
                 is_resolved=True,
                 catalog_item_id=str(_catalog_item_id),
                 card_info=ResolvedCardInfo(
+                    catalog_item_id=str(_catalog_item_id),
                     catalog_card_id="scryfall-123",
                     name=raw_text,
                     set_code="lea",
@@ -761,6 +762,7 @@ class TestPerformance:
                 is_resolved=True,
                 catalog_item_id=str(_catalog_item_id),
                 card_info=ResolvedCardInfo(
+                    catalog_item_id=str(_catalog_item_id),
                     catalog_card_id="scryfall-123",
                     name=raw_text,
                     set_code="lea",

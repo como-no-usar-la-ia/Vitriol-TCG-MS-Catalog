@@ -216,6 +216,127 @@ def import_catalog(game: str):
     asyncio.run(do_import())
 
 
+@cli.command("import-translations")
+@click.option(
+    "--lang",
+    default="all",
+    help="Language code to import: es, fr, it, pt, de, or 'all' (default: all)",
+)
+@click.option("--dry-run", is_flag=True, help="Show counts without updating the database")
+def import_translations(lang: str, dry_run: bool):
+    """Import non-English card names (printed_name_*) from Scryfall.
+
+    Fetches all cards in each requested language from the Scryfall search API
+    (using the lang: operator), extracts the printed_name + oracle_id, and
+    batch-updates the catalog_item table.
+
+    Requires that import-catalog --game mtg has already been run so that
+    oracle_ids exist in the attributes JSONB column.
+
+    Example usage:
+        catalog-service import-translations --lang es
+        catalog-service import-translations --lang all --dry-run
+    """
+    SUPPORTED_LANGS = ["es", "fr", "it", "pt", "de"]
+
+    async def do_import():
+        langs_to_import = SUPPORTED_LANGS if lang == "all" else [lang]
+
+        if lang != "all" and lang not in SUPPORTED_LANGS:
+            logger.error(
+                "Unsupported language: %s. Must be one of: %s or 'all'",
+                lang, ", ".join(SUPPORTED_LANGS),
+            )
+            return
+
+        adapter = ScryfallAdapter()
+        try:
+            for current_lang in langs_to_import:
+                logger.info("Fetching Scryfall translations", lang=current_lang)
+
+                # Scryfall search: lang:XX returns all cards printed in that language.
+                # unique=cards ensures one result per oracle_id.
+                raw_cards = await adapter._client.search_cards(
+                    q=f"lang:{current_lang}", unique="cards"
+                )
+
+                # Build oracle_id → printed_name mapping.
+                # Scryfall uses printed_name for the name as printed on the card.
+                # For double-faced cards, printed_name may be on card_faces[0].
+                oracle_to_name: dict[str, str] = {}
+                for card in raw_cards:
+                    oracle_id = card.get("oracle_id")
+                    if not oracle_id:
+                        continue
+
+                    printed_name = card.get("printed_name")
+                    if not printed_name:
+                        # Double-faced cards: check first face
+                        faces = card.get("card_faces", [])
+                        if faces:
+                            printed_name = faces[0].get("printed_name")
+                    if not printed_name:
+                        # Fallback: use regular name (may be English, but safe)
+                        printed_name = card.get("name", "")
+
+                    if oracle_id and printed_name:
+                        oracle_to_name[oracle_id] = printed_name
+
+                logger.info(
+                    "Built translation map",
+                    lang=current_lang,
+                    count=len(oracle_to_name),
+                )
+
+                if dry_run:
+                    logger.info(
+                        "[DRY RUN] Would update up to %d catalog_item rows for lang=%s",
+                        len(oracle_to_name), current_lang,
+                    )
+                    continue
+
+                # Batch-update catalog_item using executemany.
+                # Each oracle_id may map to multiple prints (same card, different sets),
+                # so we UPDATE ALL rows matching that oracle_id at once.
+                field_name = f"printed_name_{current_lang}"
+                from sqlalchemy import text as sa_text
+
+                update_stmt = sa_text(
+                    f"UPDATE catalog_item "
+                    f"SET {field_name} = :printed_name "
+                    f"WHERE attributes->>'oracle_id' = :oracle_id"
+                )
+                params = [
+                    {"oracle_id": oid, "printed_name": name}
+                    for oid, name in oracle_to_name.items()
+                ]
+
+                batch_size = 500
+                total_updated = 0
+                async with get_db_session() as db:
+                    for batch_start in range(0, len(params), batch_size):
+                        batch = params[batch_start:batch_start + batch_size]
+                        await db.execute(update_stmt, batch)
+                        await db.commit()
+                        total_updated += len(batch)
+                        logger.info(
+                            "Translation import progress",
+                            lang=current_lang,
+                            processed=total_updated,
+                            total=len(params),
+                        )
+
+                logger.info(
+                    "Translation import completed",
+                    lang=current_lang,
+                    oracle_ids_processed=len(oracle_to_name),
+                )
+        finally:
+            await adapter.close()
+
+    asyncio.run(do_import())
+
+
 @cli.command()
 @click.argument("query")
 @click.option("--game", default="mtg", help="Game code (mtg, lairen)")
