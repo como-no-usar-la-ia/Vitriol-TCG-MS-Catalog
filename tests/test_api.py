@@ -240,6 +240,11 @@ class TestSearchEndpoint:
         data = response.json()
         assert len(data) == 1
         assert data[0]["canonical_name"] == "Lightning Bolt"
+        assert data[0]["set_code"] == "m10"
+        assert data[0]["collector_number"] == "146"
+        assert data[0]["rarity"] == "common"
+        assert data[0]["type_line"] == "Instant"
+        assert data[0]["image_uri"] == "https://example.com/image.jpg"
 
     def test_search_limit_validation(
         self,

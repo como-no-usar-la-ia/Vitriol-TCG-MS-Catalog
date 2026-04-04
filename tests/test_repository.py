@@ -101,23 +101,21 @@ class TestCatalogRepository:
         sample_game_id: uuid.UUID,
         sample_catalog_card_data: CatalogCardData,
     ):
-        """Test upserting a card that doesn't exist (create)."""
-        # No existing item found
+        """Test upserting a card que no existe — verifica que _create_item corre end-to-end."""
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = None
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
         repo = CatalogRepository(mock_db_session)
+        result, created = await repo.upsert_card(sample_game_id, sample_catalog_card_data)
 
-        # Mock _create_item
-        mock_new_item = MagicMock(spec=CatalogItem)
-        mock_new_item.id = uuid.uuid4()
-
-        with patch.object(repo, "_create_item", new=AsyncMock(return_value=mock_new_item)):
-            result, created = await repo.upsert_card(sample_game_id, sample_catalog_card_data)
-
-        assert result is mock_new_item
+        assert isinstance(result, CatalogItem)
+        assert result.canonical_name == sample_catalog_card_data.canonical_name
+        assert result.set_code == sample_catalog_card_data.set_code.lower()
         assert created is True
+        # session.add fue invocado (al menos una vez para el item)
+        mock_db_session.add.assert_called()
+        mock_db_session.flush.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_upsert_card_update_existing(
@@ -126,8 +124,7 @@ class TestCatalogRepository:
         sample_game_id: uuid.UUID,
         sample_catalog_card_data: CatalogCardData,
     ):
-        """Test upserting a card that exists (update)."""
-        # Existing item found
+        """Test upserting una carta existente — verifica que _update_item corre end-to-end."""
         mock_existing = MagicMock(spec=CatalogItem)
         mock_existing.id = uuid.uuid4()
         mock_existing.external_ids = []
@@ -137,12 +134,13 @@ class TestCatalogRepository:
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
         repo = CatalogRepository(mock_db_session)
-
-        with patch.object(repo, "_update_item", new=AsyncMock()):
-            result, created = await repo.upsert_card(sample_game_id, sample_catalog_card_data)
+        result, created = await repo.upsert_card(sample_game_id, sample_catalog_card_data)
 
         assert result is mock_existing
         assert created is False
+        # _update_item actualiza los campos directamente en el item
+        assert mock_existing.canonical_name == sample_catalog_card_data.canonical_name
+        assert mock_existing.set_code == sample_catalog_card_data.set_code.lower()
 
     @pytest.mark.asyncio
     async def test_bulk_upsert_batching(

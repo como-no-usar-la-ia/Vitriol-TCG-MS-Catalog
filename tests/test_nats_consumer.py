@@ -42,28 +42,22 @@ class TestIngestAcceptedConsumer:
 
     @pytest.mark.asyncio
     async def test_start_creates_consumer(self, mock_js, mock_handler):
-        """Test that start() creates the NATS consumer.
+        """Test that start() crea el consumer NATS y comienza a hacer fetch.
 
-        FIXED: Uses a counter to prevent infinite loops and ensure clean shutdown.
+        Usa asyncio.Event en lugar de sleep arbitrario para sincronizar el inicio.
         """
-        # Mock subscription with controlled fetch behavior
         mock_subscription = MagicMock()
-
-        # Use a counter to limit fetch calls (prevents infinite loops)
-        fetch_counter = {"count": 0}
-        MAX_FETCH_CALLS = 50  # Reasonable limit for test
-
-        async def fetch_until_stopped(*args, **kwargs):
-            fetch_counter["count"] += 1
-            if fetch_counter["count"] < MAX_FETCH_CALLS:
-                # Keep timing out until limit is reached
-                raise asyncio.TimeoutError()
-            # After limit, return empty to allow loop exit
-            return []
-
-        mock_subscription.fetch = AsyncMock(side_effect=fetch_until_stopped)
+        mock_subscription.fetch = AsyncMock(side_effect=asyncio.TimeoutError)
         mock_subscription.unsubscribe = AsyncMock()
-        mock_js.pull_subscribe = AsyncMock(return_value=mock_subscription)
+
+        # Event que se activa cuando pull_subscribe completa (consumer arrancó)
+        consumer_started = asyncio.Event()
+
+        async def subscribe_and_signal(*args, **kwargs):
+            consumer_started.set()
+            return mock_subscription
+
+        mock_js.pull_subscribe = AsyncMock(side_effect=subscribe_and_signal)
 
         consumer = IngestAcceptedConsumer(
             js=mock_js,
@@ -71,25 +65,16 @@ class TestIngestAcceptedConsumer:
             consumer_name="test-consumer",
         )
 
-        # Start consumer in background
         start_task = asyncio.create_task(consumer.start())
 
-        # Give it time to start and process a few fetch cycles
-        await asyncio.sleep(0.05)
+        # Esperar a que el consumer haya invocado pull_subscribe
+        await asyncio.wait_for(consumer_started.wait(), timeout=1.0)
 
-        # Stop the consumer
         await consumer.stop()
-
-        # Wait for start task to complete gracefully
         await asyncio.wait_for(start_task, timeout=2.0)
 
-        # Verify subscription was created
         mock_js.pull_subscribe.assert_called_once()
-
-        # Verify fetch was called multiple times but not excessively
         assert mock_subscription.fetch.call_count > 0
-        # Should not have called fetch excessively (would indicate infinite loop)
-        assert mock_subscription.fetch.call_count <= MAX_FETCH_CALLS + 1
 
     @pytest.mark.asyncio
     async def test_process_message_success(self, mock_js, mock_handler):

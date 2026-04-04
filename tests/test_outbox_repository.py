@@ -10,14 +10,6 @@ from mtcg_events.envelope import EventEnvelope
 
 
 @pytest.fixture
-def mock_db_session():
-    """Mock database session for unit tests."""
-    session = MagicMock()
-    session.execute = AsyncMock()
-    return session
-
-
-@pytest.fixture
 def sample_event() -> EventEnvelope:
     """Sample event for testing."""
     return EventEnvelope(

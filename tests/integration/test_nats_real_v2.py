@@ -24,14 +24,15 @@ import pytest_asyncio
 from nats.js.api import StreamConfig, ConsumerConfig
 from sqlalchemy import text
 
-# Imports for handlers are available if needed for future tests
-# from catalog_service.nats.consumer import IngestAcceptedConsumer
-# from catalog_service.nats.handlers import IngestAcceptedHandler
-# from catalog_service.services.resolution import CardResolutionService
-from catalog_service.nats.publisher import OutboxRelay
-from catalog_service.db.outbox import OutboxRepository
-from catalog_service.db.models import Game, CatalogItem
+from unittest.mock import Mock
 
+from catalog_service.nats.handlers import IngestAcceptedHandler
+from catalog_service.nats.publisher import OutboxRelay
+from catalog_service.db.outbox import OutboxRepository, ProcessedEventRepository
+from catalog_service.db.models import Game, CatalogItem
+from catalog_service.services.resolution import ResolutionResult
+from mtcg_events.events.catalog import ResolvedCardInfo
+from mtcg_common_tests import get_stream_message_count
 from mtcg_nats_common.client import BaseNatsService
 
 # Mark all tests in this module as integration tests
@@ -187,9 +188,93 @@ async def setup_test_catalog_data(integration_db_session):
 
 async def publish_test_event(js, subject, event_data):
     """Publish a test event to NATS JetStream."""
-    import json
     ack = await js.publish(subject, json.dumps(event_data).encode())
     return ack
+
+
+async def create_ingestion_items_for_batch(
+    db_session,
+    batch_id: uuid.UUID,
+    tenant_id: str,
+    items: list[dict] | None = None,
+) -> None:
+    """Crea registros de ingesta en la DB para tests de integración.
+
+    Migrado de test_nats_real.py — helper para TestHandlerProcessing.
+    """
+    if items is None:
+        items = [{"item_index": 0, "raw_text": "Lightning Bolt", "quantity": 4}]
+
+    # Crear tenant si no existe
+    tenant_result = await db_session.execute(
+        text("SELECT id FROM tenant WHERE id = :tenant_id"),
+        {"tenant_id": tenant_id},
+    )
+    if not tenant_result.scalar_one_or_none():
+        await db_session.execute(
+            text("""
+                INSERT INTO tenant (id, code, name, is_active)
+                VALUES (:tenant_id, :code, :name, true)
+                ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code
+            """),
+            {
+                "tenant_id": tenant_id,
+                "code": f"test-{str(tenant_id)[:8]}",
+                "name": "Integration Test Tenant",
+            },
+        )
+
+    # Obtener game_id de MTG
+    game_result = await db_session.execute(text("SELECT id FROM game WHERE code = 'mtg'"))
+    game_id = game_result.scalar_one_or_none()
+    if not game_id:
+        new_game = Game(code="mtg", name="Magic: The Gathering", is_active=True)
+        db_session.add(new_game)
+        await db_session.flush()
+        game_id = new_game.id
+
+    await db_session.execute(
+        text("""
+            INSERT INTO ingestion (id, tenant_id, user_id, source, game_id, status,
+                total_items, resolved_items, failed_items, raw_payload, correlation_id, created_at)
+            VALUES (:batch_id, :tenant_id, :user_id, :source, :game_id, :status,
+                :total_items, 0, 0, CAST(:raw_payload AS jsonb), :correlation_id, :created_at)
+            ON CONFLICT (id) DO NOTHING
+        """),
+        {
+            "batch_id": str(batch_id),
+            "tenant_id": tenant_id,
+            "user_id": "test-user",
+            "source": 4,
+            "game_id": str(game_id),
+            "status": 0,
+            "total_items": len(items),
+            "raw_payload": json.dumps({"items": items}),
+            "correlation_id": str(uuid.uuid4()),
+            "created_at": datetime.now(UTC),
+        },
+    )
+
+    for item in items:
+        await db_session.execute(
+            text("""
+                INSERT INTO ingestion_item
+                    (ingestion_id, item_index, raw_text, quantity, metadata, candidates, status, created_at)
+                VALUES
+                    (:ingestion_id, :item_index, :raw_text, :quantity, '{}', '[]', :status, :created_at)
+                ON CONFLICT (ingestion_id, item_index) DO NOTHING
+            """),
+            {
+                "ingestion_id": str(batch_id),
+                "item_index": item["item_index"],
+                "raw_text": item["raw_text"],
+                "quantity": item["quantity"],
+                "status": 0,
+                "created_at": datetime.now(UTC),
+            },
+        )
+
+    await db_session.commit()
 
 
 # ================================================================================
@@ -564,4 +649,100 @@ class TestDLQWithNATS:
         assert ack.stream == "S_DLQ"
 
 
-__all__ = ["TestNATSPublish", "TestOutboxRelayWithNATS", "TestConsumerWithNATS", "TestEndToEndFlow", "TestNATSConnection", "TestDLQWithNATS"]
+# ================================================================================
+# Tests: Handler Processing (migrado de test_nats_real.py)
+# ================================================================================
+
+class TestHandlerProcessing:
+    """Tests que verifican el procesamiento directo del handler con DB real."""
+
+    @pytest.mark.asyncio
+    async def test_handler_processes_ingest_event(
+        self,
+        integration_db_session,
+        integration_tenant_id,
+        integration_user_id,
+    ):
+        """Verifica que el handler procesa evt.ingest.accepted.v1 y marca el evento procesado."""
+        # Crear catalog item de prueba
+        item_id, _ = await setup_test_catalog_data(integration_db_session)
+
+        # Crear evento y registrar items de ingesta en la DB
+        batch_id = uuid.uuid4()
+        event = await create_sample_ingest_event(
+            integration_tenant_id, integration_user_id, batch_id
+        )
+        await create_ingestion_items_for_batch(
+            integration_db_session, batch_id, integration_tenant_id
+        )
+        await integration_db_session.flush()
+
+        # Mock del servicio de resolución para devolver resultado resuelto
+        async def mock_resolve(raw_text, game_code):
+            return ResolutionResult(
+                is_resolved=True,
+                catalog_item_id=item_id,
+                card_info=ResolvedCardInfo(
+                    catalog_item_id=str(item_id),
+                    catalog_card_id="scryfall-123",
+                    name=raw_text,
+                    set_code="lea",
+                    set_name="Limited Edition Alpha",
+                    collector_number="235",
+                    tcg=game_code,
+                    rarity="common",
+                    image_uri="https://example.com/lightning-bolt.jpg",
+                ),
+                reason=None,
+                candidates=None,
+            )
+
+        mock_resolution_service = Mock()
+        mock_resolution_service.resolve = AsyncMock(side_effect=mock_resolve)
+
+        handler = IngestAcceptedHandler(
+            session_factory=lambda: integration_db_session,
+            resolution_service_factory=lambda session: mock_resolution_service,
+        )
+        await handler.handle(json.dumps(event).encode())
+        await integration_db_session.commit()
+
+        # Verificar que el evento fue marcado como procesado
+        processed_repo = ProcessedEventRepository(integration_db_session)
+        is_processed = await processed_repo.is_processed(event["event_id"], "catalog-service")
+        assert is_processed, "El evento debe quedar marcado como procesado"
+
+
+# ================================================================================
+# Tests: Message Ordering (migrado de test_nats_real.py)
+# ================================================================================
+
+class TestMessageOrdering:
+    """Tests de publicación de múltiples eventos al stream."""
+
+    @pytest.mark.asyncio
+    async def test_multiple_events_published(
+        self,
+        nats_js,
+        integration_tenant_id,
+        integration_user_id,
+        clean_streams,
+    ):
+        """Verifica que múltiples eventos se publican al stream y son contables."""
+        for i in range(3):
+            event = {
+                "event_id": str(uuid.uuid4()),
+                "event_type": "evt.test.ordering.v1",
+                "schema_version": 1,
+                "occurred_at": datetime.now(UTC).isoformat(),
+                "producer": "test-service",
+                "tenant_id": integration_tenant_id,
+                "user_id": integration_user_id,
+                "correlation_id": str(uuid.uuid4()),
+                "idempotency_key": str(uuid.uuid4()),
+                "payload": {"index": i},
+            }
+            await nats_js.publish("evt.test.ordering.v1", json.dumps(event).encode())
+
+        count = await get_stream_message_count(nats_js, "S_EVT")
+        assert count >= 3

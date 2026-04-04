@@ -325,3 +325,119 @@ async def clean_streams(nats_js, integration_tenant_id):
         await purge_stream(nats_js, "S_DLQ")
     except Exception:
         pass
+
+
+# ================================================================================
+# Shared Unit Test Fixtures
+# ================================================================================
+
+@pytest.fixture
+def mock_session_factory():
+    """Factory de sesión async context manager compartida.
+
+    Reemplaza las definiciones locales idénticas en test_nats_handler.py
+    y test_dlq_consumer.py.
+    """
+
+    class MockSessionContext:
+        """Mock async context manager para sessions de DB."""
+
+        def __init__(self):
+            self.commit = AsyncMock()
+            self.rollback = AsyncMock()
+            self.flush = AsyncMock()
+            self.add = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    def factory():
+        return MockSessionContext()
+
+    return factory
+
+
+@pytest.fixture
+def sample_ingestion_item():
+    """IngestionItem de prueba con valores por defecto.
+
+    Evita la construcción inline repetida en test_nats_handler.py.
+    """
+    from catalog_service.db.ingestion import IngestionItem
+
+    return IngestionItem(
+        id=uuid.uuid4(),
+        ingestion_id=uuid.uuid4(),
+        item_index=0,
+        raw_text="Lightning Bolt",
+        quantity=1,
+        metadata={},
+        status="pending",
+        catalog_item_id=None,
+        candidates=[],
+        resolution_reason=None,
+        created_at=None,
+        resolved_at=None,
+    )
+
+
+@pytest.fixture
+def sample_resolved_result():
+    """ResolutionResult resuelto con ResolvedCardInfo completo.
+
+    Evita la construcción inline repetida en test_nats_handler.py.
+    """
+    from catalog_service.services.resolution import ResolutionResult
+    from mtcg_events.events.catalog import ResolvedCardInfo
+
+    item_id = uuid.uuid4()
+    return ResolutionResult(
+        is_resolved=True,
+        catalog_item_id=item_id,
+        card_info=ResolvedCardInfo(
+            catalog_item_id=str(item_id),
+            catalog_card_id=str(uuid.uuid4()),
+            name="Lightning Bolt",
+            set_code="m10",
+            set_name="Magic 2010",
+            collector_number="146",
+            tcg="mtg",
+            rarity="common",
+            image_uri="https://example.com/large.jpg",
+        ),
+        reason=None,
+        candidates=None,
+    )
+
+
+@pytest.fixture
+def sample_unresolved_result():
+    """ResolutionResult ambiguo con candidatos.
+
+    Para tests de resolución parcial/ambigua.
+    """
+    from catalog_service.services.resolution import ResolutionResult
+    from mtcg_events.types import ResolutionReason
+    from mtcg_events.events.catalog import CandidateCard
+
+    return ResolutionResult(
+        is_resolved=False,
+        reason=ResolutionReason.AMBIGUOUS,
+        candidates=[
+            CandidateCard(
+                catalog_card_id=str(uuid.uuid4()),
+                name="Lightning Bolt",
+                set_code="m10",
+                confidence=0.95,
+            ),
+            CandidateCard(
+                catalog_card_id=str(uuid.uuid4()),
+                name="Lightning Bolt",
+                set_code="mma",
+                confidence=0.85,
+            ),
+        ],
+    )

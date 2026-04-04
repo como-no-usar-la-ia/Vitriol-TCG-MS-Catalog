@@ -18,32 +18,6 @@ def mock_js():
 
 
 @pytest.fixture
-def mock_session_factory():
-    """Mock session factory that returns an async context manager."""
-
-    class MockSessionContext:
-        """Mock async context manager for database sessions."""
-
-        def __init__(self):
-            self.commit = AsyncMock()
-            self.rollback = AsyncMock()
-            self.flush = AsyncMock()
-            self.add = MagicMock()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-    # Return a factory function that creates new MockSessionContext instances
-    def factory():
-        return MockSessionContext()
-
-    return factory
-
-
-@pytest.fixture
 def sample_dlq_message():
     """Sample DLQ message data."""
     return {
@@ -82,11 +56,22 @@ class TestDLQConsumer:
 
     @pytest.mark.asyncio
     async def test_start_creates_consumer(self, mock_js, mock_session_factory):
-        """Test that start() creates the NATS DLQ consumer."""
-        # Mock subscription
+        """Test que start() crea el DLQ consumer con el subject y stream correctos.
+
+        Usa asyncio.Event en lugar de sleep arbitrario para sincronizar el inicio.
+        """
         mock_subscription = MagicMock()
-        mock_subscription.fetch = AsyncMock(side_effect=asyncio.TimeoutError())
-        mock_js.pull_subscribe = AsyncMock(return_value=mock_subscription)
+        mock_subscription.fetch = AsyncMock(side_effect=asyncio.TimeoutError)
+        mock_subscription.unsubscribe = AsyncMock()
+
+        # Event que se activa cuando pull_subscribe completa
+        consumer_started = asyncio.Event()
+
+        async def subscribe_and_signal(*args, **kwargs):
+            consumer_started.set()
+            return mock_subscription
+
+        mock_js.pull_subscribe = AsyncMock(side_effect=subscribe_and_signal)
 
         consumer = DLQConsumer(
             js=mock_js,
@@ -94,22 +79,22 @@ class TestDLQConsumer:
             consumer_name="test-dlq-consumer",
         )
 
-        # Start will enter loop, but will timeout immediately
         start_task = asyncio.create_task(consumer.start())
 
-        # Give it a moment to start
-        await asyncio.sleep(0.01)
+        # Esperar a que el consumer haya invocado pull_subscribe
+        await asyncio.wait_for(consumer_started.wait(), timeout=1.0)
 
-        # Stop the consumer
         await consumer.stop()
-
-        # Wait for start task to complete
         try:
-            await asyncio.wait_for(start_task, timeout=0.1)
+            await asyncio.wait_for(start_task, timeout=1.0)
         except asyncio.TimeoutError:
             start_task.cancel()
+            try:
+                await start_task
+            except asyncio.CancelledError:
+                pass
 
-        # Verify subscription was created with DLQ subject/stream
+        # Verificar que se suscribió al subject y stream DLQ correctos
         mock_js.pull_subscribe.assert_called_once()
         call_kwargs = mock_js.pull_subscribe.call_args.kwargs
         assert "dlq." in call_kwargs["subject"]
