@@ -1,0 +1,12 @@
+variables:
+  SERVICE_NAME: catalog
+  SERVICE_PORT: "8001"
+  SERVICE_PORT_DEV: "18001"
+  SERVICE_HEALTH_PATH: /catalog/health
+  PYTHON_VERSION: "3.11"
+  PACKAGES: "mtcg-common events mtcg-nats-common"
+
+include:
+  - project: '$CI_PROJECT_NAMESPACE/ci-templates'
+    file: '/templates/microservice.yml'
+    ref: master
