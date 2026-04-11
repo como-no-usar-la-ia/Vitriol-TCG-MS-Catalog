@@ -82,8 +82,14 @@ class IngestAcceptedHandler:
             # Get game_code for this ingestion batch
             game_code = await ingestion_repo.get_game_code_for_ingestion(batch_id)
             if not game_code:
-                logger.warning(f"No game_code found for batch {batch_id}, defaulting to 'mtg'")
-                game_code = "mtg"
+                # Fallback al default configurado
+                from catalog_service.config import get_settings
+                settings = get_settings()
+                game_code = settings.resolution_default_game_code
+                logger.warning(
+                    f"No game_code found for batch {batch_id}, "
+                    f"defaulting to '{game_code}'"
+                )
 
             items = await ingestion_repo.get_pending_items(batch_id)
 

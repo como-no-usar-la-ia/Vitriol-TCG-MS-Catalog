@@ -78,6 +78,40 @@ class CatalogRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def search_by_filters(
+        self,
+        game_id: UUID,
+        name: str | None = None,
+        set_code: str | None = None,
+        limit: int = 10,
+        offset: int = 0,
+    ) -> list[CatalogItem]:
+        """Buscar items con filtros combinados (nombre fuzzy + set_code exacto).
+
+        Args:
+            game_id: UUID del juego
+            name: Nombre a buscar (fuzzy matching con pg_trgm). Opcional.
+            set_code: Filtrar por set code exacto. Opcional.
+            limit: Máximo de resultados
+            offset: Saltar N resultados
+        """
+        stmt = select(CatalogItem).where(CatalogItem.game_id == game_id)
+
+        if set_code:
+            stmt = stmt.where(CatalogItem.set_code == set_code.lower())
+
+        if name:
+            stmt = (
+                stmt.where(CatalogItem.canonical_name.op("%>")(name))
+                .order_by(CatalogItem.canonical_name.op("<->>")(name))
+            )
+        else:
+            stmt = stmt.order_by(CatalogItem.canonical_name)
+
+        stmt = stmt.limit(limit).offset(offset)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def upsert_card(
         self,
         game_id: UUID,

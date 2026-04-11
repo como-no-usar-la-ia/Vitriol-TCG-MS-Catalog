@@ -8,9 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from catalog_service.api.dependencies import RequestContext
 from catalog_service.api.routes import router
-from catalog_service.api.dependencies import get_request_context, RequestContext
-from catalog_service.db.models import Game, CatalogItem
+from catalog_service.db.models import CatalogItem, Game
 
 
 # Create a test app instance separate from main app
@@ -72,9 +72,9 @@ class TestImportEndpoint:
         """Test that import requires X-Tenant-ID header."""
         app = create_test_app()
 
-        # Must provide get_db override to avoid NotImplementedError
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        # Must provide get_db override
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -94,8 +94,8 @@ class TestImportEndpoint:
         """Test that import rejects unsupported game codes."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app)
 
@@ -106,7 +106,7 @@ class TestImportEndpoint:
         )
 
         assert response.status_code == 400
-        assert "Only 'mtg' is currently supported" in response.json()["detail"]
+        assert "Unsupported game code 'pokemon'" in response.json()["detail"]
 
     def test_import_game_not_found(
         self,
@@ -120,8 +120,8 @@ class TestImportEndpoint:
         mock_result.scalar_one_or_none.return_value = None
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -142,8 +142,8 @@ class TestSearchEndpoint:
         """Test that search requires X-Tenant-ID header."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -159,8 +159,8 @@ class TestSearchEndpoint:
         """Test that search requires game_code parameter."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -180,8 +180,8 @@ class TestSearchEndpoint:
         mock_result.scalar_one_or_none.return_value = None
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app)
 
@@ -226,8 +226,8 @@ class TestSearchEndpoint:
 
         mock_db_session.execute = AsyncMock(side_effect=[game_result, search_result])
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app)
 
@@ -254,8 +254,8 @@ class TestSearchEndpoint:
         """Test that limit parameter is validated."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -281,8 +281,8 @@ class TestResolveEndpoint:
         """Test that resolve requires X-Tenant-ID header."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -301,8 +301,8 @@ class TestResolveEndpoint:
         """Test that resolve requires raw_text in body."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -326,8 +326,8 @@ class TestResolveEndpoint:
         mock_result.scalar_one_or_none.return_value = None
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app)
 
@@ -347,8 +347,8 @@ class TestRequestContext:
         """Test that invalid tenant ID format is rejected."""
         app = create_test_app()
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app, raise_server_exceptions=False)
 
@@ -372,8 +372,8 @@ class TestRequestContext:
         mock_result.scalar_one_or_none.return_value = None
         mock_db_session.execute = AsyncMock(return_value=mock_result)
 
-        from catalog_service.api import routes as api_routes
-        app.dependency_overrides[api_routes.get_db] = lambda: mock_db_session
+        from catalog_service.api.dependencies import get_db_session
+        app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
         client = TestClient(app)
 

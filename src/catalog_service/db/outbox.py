@@ -64,34 +64,29 @@ class OutboxRepository(BaseOutboxRepository):
         )
 
         events = []
-        for row in result:
-            # Row indices based on the SELECT above:
-            # 0:id, 1:service_name, 2:event_id, 3:event_type, 4:schema_version,
-            # 5:occurred_at, 6:producer, 7:topic, 8:partition_key,
-            # 9:tenant_id, 10:user_id, 11:correlation_id, 12:idempotency_key,
-            # 13:payload, 14:published, 15:published_at, 16:retry_count,
-            # 17:last_error, 18:created_at
-            payload = json.loads(row[13]) if isinstance(row[13], str) else row[13]
+        for row in result.mappings():
+            payload_raw = row["payload"]
+            payload = json.loads(payload_raw) if isinstance(payload_raw, str) else payload_raw
             events.append(OutboxEvent(
-                id=UUID(str(row[0])),  # Convert asyncpg UUID to string first
-                service_name=row[1],
-                topic=row[7],
-                partition_key=row[8],
-                event_id=row[2],
-                event_type=row[3],
-                schema_version=row[4],
-                occurred_at=row[5],
-                producer=row[6],
-                tenant_id=row[9],
-                user_id=row[10],
-                correlation_id=row[11] if len(row) > 11 else None,
-                idempotency_key=row[12] if len(row) > 12 else None,
+                id=UUID(str(row["id"])),
+                service_name=row["service_name"],
+                topic=row["topic"],
+                partition_key=row["partition_key"],
+                event_id=row["event_id"],
+                event_type=row["event_type"],
+                schema_version=row["schema_version"],
+                occurred_at=row["occurred_at"],
+                producer=row["producer"],
+                tenant_id=row["tenant_id"],
+                user_id=row["user_id"],
+                correlation_id=row["correlation_id"],
+                idempotency_key=row["idempotency_key"],
                 payload=payload,
-                published=row[14],
-                published_at=row[15],
-                retry_count=row[16],
-                last_error=row[17] if len(row) > 17 else None,
-                created_at=row[18],
+                published=row["published"],
+                published_at=row["published_at"],
+                retry_count=row["retry_count"],
+                last_error=row["last_error"],
+                created_at=row["created_at"],
             ))
         return events
 

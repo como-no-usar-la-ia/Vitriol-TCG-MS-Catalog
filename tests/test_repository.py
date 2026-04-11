@@ -213,3 +213,96 @@ class TestCatalogRepository:
 
         assert count == 100
         mock_db_session.execute.assert_called_once()
+
+
+class TestSearchByFilters:
+    """Tests para search_by_filters con filtros combinados."""
+
+    def _mock_items(self, count: int) -> list[MagicMock]:
+        """Crear N mock CatalogItems."""
+        return [MagicMock(spec=CatalogItem) for _ in range(count)]
+
+    def _setup_execute(self, mock_db_session: MagicMock, items: list[MagicMock]) -> None:
+        """Configurar mock para execute → scalars → all."""
+        mock_result = MagicMock()
+        mock_scalars = MagicMock()
+        mock_scalars.all.return_value = items
+        mock_result.scalars.return_value = mock_scalars
+        mock_db_session.execute = AsyncMock(return_value=mock_result)
+
+    @pytest.mark.asyncio
+    async def test_name_only_uses_fuzzy(
+        self, mock_db_session: MagicMock, sample_game_id: uuid.UUID,
+    ):
+        """Con solo name, debe usar pg_trgm fuzzy operator."""
+        self._setup_execute(mock_db_session, self._mock_items(2))
+
+        repo = CatalogRepository(mock_db_session)
+        result = await repo.search_by_filters(sample_game_id, name="Lightning")
+
+        assert len(result) == 2
+        call_args = mock_db_session.execute.call_args[0][0]
+        # El query debe contener el operador pg_trgm (%>)
+        assert "%>" in str(call_args)
+
+    @pytest.mark.asyncio
+    async def test_set_code_only_returns_items(
+        self, mock_db_session: MagicMock, sample_game_id: uuid.UUID,
+    ):
+        """Con solo set_code, debe filtrar por set_code sin fuzzy."""
+        self._setup_execute(mock_db_session, self._mock_items(3))
+
+        repo = CatalogRepository(mock_db_session)
+        result = await repo.search_by_filters(sample_game_id, set_code="M10")
+
+        assert len(result) == 3
+        call_args = mock_db_session.execute.call_args[0][0]
+        # No debe tener operador pg_trgm porque no hay name
+        assert "%>" not in str(call_args)
+
+    @pytest.mark.asyncio
+    async def test_name_and_set_code_combined(
+        self, mock_db_session: MagicMock, sample_game_id: uuid.UUID,
+    ):
+        """Con name + set_code, ambos filtros se aplican."""
+        self._setup_execute(mock_db_session, self._mock_items(1))
+
+        repo = CatalogRepository(mock_db_session)
+        result = await repo.search_by_filters(
+            sample_game_id, name="Bolt", set_code="M10",
+        )
+
+        assert len(result) == 1
+        call_args = mock_db_session.execute.call_args[0][0]
+        # Debe tener fuzzy para name
+        assert "%>" in str(call_args)
+
+    @pytest.mark.asyncio
+    async def test_no_filters_returns_all(
+        self, mock_db_session: MagicMock, sample_game_id: uuid.UUID,
+    ):
+        """Sin filtros, retorna todos los items del juego (paginado)."""
+        self._setup_execute(mock_db_session, self._mock_items(5))
+
+        repo = CatalogRepository(mock_db_session)
+        result = await repo.search_by_filters(sample_game_id)
+
+        assert len(result) == 5
+
+    @pytest.mark.asyncio
+    async def test_limit_and_offset_applied(
+        self, mock_db_session: MagicMock, sample_game_id: uuid.UUID,
+    ):
+        """Limit y offset se pasan correctamente al query."""
+        self._setup_execute(mock_db_session, self._mock_items(1))
+
+        repo = CatalogRepository(mock_db_session)
+        await repo.search_by_filters(
+            sample_game_id, set_code="m10", limit=20, offset=10,
+        )
+
+        call_args = mock_db_session.execute.call_args[0][0]
+        query_str = str(call_args)
+        # El query debe contener LIMIT y OFFSET
+        assert "LIMIT" in query_str
+        assert "OFFSET" in query_str

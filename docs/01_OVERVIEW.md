@@ -40,26 +40,42 @@ El **Catalog Service** es el microservicio responsable de gestionar el catálogo
 microservices/catalog/
 ├── src/catalog_service/
 │   ├── __init__.py
-│   ├── config.py              # Configuración (pydantic-settings)
+│   ├── config.py              # Configuración (pydantic-settings, BaseServiceSettings)
 │   ├── database.py            # Async SQLAlchemy setup
 │   ├── main.py                # Entry point (CLI + FastAPI)
 │   │
 │   ├── adapters/              # Game adapters for different TCGs
-│   │   ├── __init__.py
-│   │   ├── base.py            # GameAdapter interface
-│   │   └── scryfall.py        # Scryfall client + MTG adapter
+│   │   ├── __init__.py        # ADAPTER_REGISTRY + get_adapter()
+│   │   ├── base.py            # GameAdapter interface (ABC)
+│   │   ├── scryfall.py        # Scryfall client + MTG adapter
+│   │   └── lairen.py          # Lairen TCG adapter
 │   │
 │   ├── db/                    # Database layer
 │   │   ├── __init__.py
-│   │   ├── models.py          # SQLAlchemy models
-│   │   └── repository.py      # CRUD operations
+│   │   ├── models.py          # SQLAlchemy models (Game, CatalogItem, CatalogEmbedding)
+│   │   ├── repository.py      # CRUD operations
+│   │   ├── ingestion.py       # Ingestion batch tracking
+│   │   └── outbox.py          # Outbox + ProcessedEvent repositories
 │   │
-│   └── api/                   # HTTP API layer
-│       ├── __init__.py
-│       └── routes.py          # FastAPI routes
+│   ├── api/                   # HTTP API layer
+│   │   ├── __init__.py
+│   │   ├── dependencies.py    # DI: get_db_session, RequestContext, get_game_by_code
+│   │   └── routes.py          # FastAPI routes
+│   │
+│   ├── nats/                  # NATS JetStream integration
+│   │   ├── client.py          # NatsService wrapper
+│   │   ├── consumer.py        # IngestAcceptedConsumer
+│   │   ├── handlers.py        # Event processing + backpressure
+│   │   ├── publisher.py       # OutboxRelay
+│   │   └── dlq_consumer.py    # Dead letter queue monitor
+│   │
+│   └── services/
+│       └── resolution.py      # CardResolutionService
 │
-├── tests/                     # Tests
+├── tests/                     # Tests (147 unit + integration)
 ├── docs/                      # Documentación
+├── data/                      # Static data (lairen_cards.json)
+├── scripts/                   # Utility scripts (scrape_metalairen.py)
 ├── pyproject.toml             # Project config
 ├── README.md
 └── .env.example               # Environment variables template

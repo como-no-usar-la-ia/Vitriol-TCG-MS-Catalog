@@ -119,16 +119,17 @@ Procesa: Batches de cartas aceptadas para resolución
 ### 1. NATS Client (`nats/client.py`)
 
 ```python
-from catalog_service.nats import get_nats_service
+from catalog_service.nats import NatsServiceManager, NatsService
 
-nats_service = await get_nats_service()
+manager = NatsServiceManager(service_factory=NatsService)
+nats_service = await manager.get_service()
 js = nats_service.jetstream
 ```
 
 Características:
 - Conexión con reconexión automática
 - Contexto JetStream para streaming
-- Singleton para reutilización
+- Ciclo de vida explícito vía `NatsServiceManager`
 
 ### 2. Consumer (`nats/consumer.py`)
 
@@ -365,7 +366,7 @@ CREATE TABLE ingestion_item (
 ```
 src/catalog_service/
 ├── nats/
-│   ├── __init__.py       # Exports: get_nats_service, IngestAcceptedConsumer, DLQConsumer, OutboxRelay
+│   ├── __init__.py       # Exports: NatsService, NatsServiceManager, IngestAcceptedConsumer, DLQConsumer, OutboxRelay
 │   ├── client.py         # NatsService (conexión, reconexión)
 │   ├── consumer.py       # IngestAcceptedConsumer (pull-based)
 │   ├── dlq_consumer.py   # DLQConsumer (monitorea mensajes fallidos)

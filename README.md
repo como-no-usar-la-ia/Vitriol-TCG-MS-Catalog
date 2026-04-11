@@ -181,10 +181,12 @@ curl -X POST http://localhost:8001/catalog/resolve \
 | Comando | Descripción |
 |---------|-------------|
 | `serve` | Iniciar servidor HTTP |
-| `import-catalog` | Importar catálogo desde Scryfall |
+| `import-catalog` | Importar catálogo desde Scryfall/Lairen |
+| `import-translations` | Importar nombres traducidos desde Scryfall |
 | `search "QUERY"` | Buscar cartas por nombre |
 | `consumer` | Ejecutar NATS consumer (evt.ingest.accepted.v1) |
 | `outbox-relay` | Ejecutar outbox relay para publicar eventos |
+| `dlq-consumer` | Ejecutar DLQ consumer para monitoreo de fallidos |
 
 [Ver documentación completa de CLI](docs/05_CLI.md)
 
@@ -265,13 +267,13 @@ evt.ingest.accepted → Consumer → Handler → ResolutionService → DB Update
 ### 3. Búsqueda
 
 ```
-HTTP GET /items → Repository → pg_trgm fuzzy search → Results
+HTTP GET /items → Repository → pg_trgm fuzzy search + set_code filter → Results
 ```
 
 ## 🚧 Estado Actual
 
-**Last Updated:** 2026-02-20
-**Tests:** 103/103 ✅ (integration tests fixed with NATS isolation - see [SESSION_2026-02-20.md](../../../docs/SESSION_2026-02-20.md))
+**Last Updated:** 2026-04-10
+**Tests:** 147/147 ✅
 
 | Funcionalidad | Estado |
 |---------------|--------|
@@ -282,7 +284,7 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 | Búsqueda fuzzy (pg_trgm) | ✅ Completo |
 | APIs HTTP con tenant_id | ✅ Completo |
 | CLI commands | ✅ Completo |
-| Tests unitarios + integración | ✅ 103/103 |
+| Tests unitarios + integración | ✅ 147/147 |
 | Modelos pgvector | ✅ Completo |
 | **NATS Consumer** | ✅ **Completo** |
 | **Outbox pattern** | ✅ **Completo** |
@@ -291,6 +293,9 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 | **Poison message cleanup** | ✅ **Completo** |
 | **Memory & concurrency fixes** | ✅ **Completo** |
 | **Lairen TCG support** | ✅ **Completo** |
+| **Adapter registry** | ✅ **Completo** (mtg, lairen) |
+| **Multi-game HTTP endpoints** | ✅ **Completo** (POST /import, POST /resolve) |
+| **Combined filtering (name + set)** | ✅ **Completo** (`search_by_filters`) |
 | Vector embeddings | ⏳ Pendiente |
 
 ## 📝 Próximos Pasos
@@ -301,11 +306,11 @@ HTTP GET /items → Repository → pg_trgm fuzzy search → Results
 - **Lairen TCG Support** - Web scraper + importación. Ver **[IMPORTACION_LAIREN.md](IMPORTACION_LAIREN.md)**
 
 **Tests de integración NATS completados:**
-- `tests/test_nats_consumer.py` - Tests del consumer (15 tests)
-- `tests/test_nats_publisher.py` - Tests del outbox relay (8 tests)
-- `tests/test_nats_handler.py` - Tests del handler (9 tests)
-- `tests/test_dlq_consumer.py` - Tests del DLQ consumer (4 tests)
-- `tests/test_resolution_service.py` - Tests del resolution service (3 tests)
+- `tests/test_nats_consumer.py` - Tests del consumer
+- `tests/test_nats_publisher.py` - Tests del outbox relay
+- `tests/test_nats_handler.py` - Tests del handler
+- `tests/test_dlq_consumer.py` - Tests del DLQ consumer
+- `tests/test_resolution.py` - Tests del resolution service (22 tests)
 
 ### Pendiente
 - Vector Indexer - Generar embeddings para búsqueda semántica

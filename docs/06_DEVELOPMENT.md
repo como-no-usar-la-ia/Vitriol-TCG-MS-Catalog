@@ -122,7 +122,8 @@ class CatalogRepository:
 @router.post("/catalog/import")
 async def import_catalog(
     request: ImportRequest,
-    db: AsyncSession = Depends(get_db),
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db_session),
 ) -> ImportResponse:
     ...
 ```
@@ -132,8 +133,9 @@ async def import_catalog(
 ```python
 @router.get("/catalog/sets")
 async def list_sets(
-    game_code: str = Query(...),
-    db: AsyncSession = Depends(get_db),
+    game_code: str | None = Query(None),
+    ctx: RequestContext = Depends(get_request_context),
+    db: AsyncSession = Depends(get_db_session),
 ) -> list[dict]:
     """Listar todos los sets de un juego."""
     stmt = (

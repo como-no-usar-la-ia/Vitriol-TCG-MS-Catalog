@@ -196,15 +196,10 @@ deleted_count = await repo.delete_by_game(game_id=game_uuid)
 ### Con FastAPI Dependency Injection
 
 ```python
-from catalog_service.database import async_session_maker
+from catalog_service.api.dependencies import get_db_session
 
-async def get_db() -> AsyncSession:
-    async with async_session_maker() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+# get_db_session es un async generator que crea una sesión por request,
+# hace rollback automático en caso de error, y cierra la sesión al finalizar.
 ```
 
 **Uso en rutas:**
@@ -212,7 +207,7 @@ async def get_db() -> AsyncSession:
 ```python
 @router.get("/items")
 async def search_items(
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db_session),
 ):
     repo = CatalogRepository(db)
     return await repo.search_by_name(...)

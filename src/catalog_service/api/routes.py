@@ -5,23 +5,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from catalog_service.adapters import get_adapter
 from catalog_service.adapters.scryfall import ScryfallAdapter, ScryfallAPIError
-from catalog_service.api.dependencies import RequestContext, get_request_context
-from catalog_service.db.models import CatalogItem, Game
+from catalog_service.api.dependencies import (
+    RequestContext,
+    get_db_session,
+    get_game_by_code,
+    get_request_context,
+)
+from catalog_service.db.models import CatalogItem
 from catalog_service.db.repository import CatalogRepository
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
-
-
-# Dependency for database session
-async def get_db() -> AsyncSession:  # type: ignore
-    """Get database session (to be implemented)."""
-    raise NotImplementedError("Database session dependency not yet implemented")
 
 
 # Request/Response models
@@ -72,6 +71,7 @@ class ResolveRequest(BaseModel):
 
     raw_text: str = Field(..., description="Raw card text to resolve")
     set_code: str | None = Field(None, description="Optional set code filter")
+    game_code: str = Field(default="mtg", description="Game code (mtg, lairen)")
 
 
 class ResolveResponse(BaseModel):
@@ -87,7 +87,7 @@ class ResolveResponse(BaseModel):
 async def import_catalog(
     request: ImportRequest,
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> ImportResponse:
     """Import catalog from external source (e.g., Scryfall).
 
@@ -98,26 +98,25 @@ async def import_catalog(
     """
     log_ctx = ctx.log_context()
 
-    if request.game_code != "mtg":
-        raise HTTPException(status_code=400, detail="Only 'mtg' is currently supported")
+    try:
+        adapter_factory = get_adapter(request.game_code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     try:
         # Get game_id from database
-        game_result = await db.execute(select(Game).where(Game.code == "mtg"))
-        game = game_result.scalar_one_or_none()
-        if not game:
-            raise HTTPException(status_code=404, detail="Game 'mtg' not found in database")
+        game = await get_game_by_code(db, request.game_code)
 
         logger.info(f"Starting catalog import for game={request.game_code}", extra=log_ctx)
 
         # Initialize adapter and fetch data
-        adapter = ScryfallAdapter()
+        adapter = adapter_factory()
         try:
             cards = await adapter.fetch_bulk_data()
         finally:
             await adapter.close()
 
-        logger.info(f"Fetched {len(cards)} cards from Scryfall", extra=log_ctx)
+        logger.info(f"Fetched {len(cards)} cards from {request.game_code} source", extra=log_ctx)
 
         # Upsert to database
         repo = CatalogRepository(db)
@@ -159,31 +158,32 @@ async def search_catalog(
     limit: int = Query(10, ge=1, le=100, description="Max results"),
     offset: int = Query(0, ge=0, description="Skip N results"),
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> list[CatalogItemResponse]:
     """Search catalog items.
 
-    Supports fuzzy name search using pg_trgm.
+    Supports fuzzy name search using pg_trgm and optional set_code filter.
     Requires X-Tenant-ID header for authorization.
     """
     log_ctx = ctx.log_context()
 
     # Get game_id
-    game_result = await db.execute(select(Game).where(Game.code == game_code))
-    game = game_result.scalar_one_or_none()
-    if not game:
-        raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
+    game = await get_game_by_code(db, game_code)
 
     repo = CatalogRepository(db)
 
-    if name:
-        # Fuzzy name search
-        logger.debug(f"Searching catalog: name={name}, set_code={set_code}, offset={offset}, limit={limit}", extra=log_ctx)
-        items = await repo.search_by_name(game.id, name, limit=limit, offset=offset)
-    else:
-        # Get by set (simplified)
-        # TODO: Implement more complex filtering
-        items = []
+    logger.debug(
+        f"Searching catalog: name={name}, set_code={set_code}, "
+        f"offset={offset}, limit={limit}",
+        extra=log_ctx,
+    )
+    items = await repo.search_by_filters(
+        game_id=game.id,
+        name=name,
+        set_code=set_code,
+        limit=limit,
+        offset=offset,
+    )
 
     return [CatalogItemResponse.from_db(item) for item in items]
 
@@ -192,7 +192,7 @@ async def search_catalog(
 async def resolve_card(
     request: ResolveRequest,
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> ResolveResponse:
     """Manually resolve a card from raw text.
 
@@ -201,11 +201,8 @@ async def resolve_card(
     """
     log_ctx = ctx.log_context()
 
-    # Get game_id
-    game_result = await db.execute(select(Game).where(Game.code == "mtg"))
-    game = game_result.scalar_one_or_none()
-    if not game:
-        raise HTTPException(status_code=404, detail="Game 'mtg' not found")
+    # Validate game exists
+    await get_game_by_code(db, request.game_code)
 
     logger.info(f"Resolving card: raw_text={request.raw_text!r}", extra=log_ctx)
 
@@ -262,7 +259,7 @@ async def resolve_card(
 async def get_catalog_item(
     item_id: UUID,
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> CatalogItemResponse:
     """Get a specific catalog item by ID.
 
@@ -290,7 +287,7 @@ async def health_check() -> dict[str, str]:
 async def get_sets(
     game_code: str | None = Query(None, description="Game code filter"),
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> list[dict]:
     """Get all distinct sets with card counts.
 
@@ -301,11 +298,7 @@ async def get_sets(
     # Get game_id if game_code is provided
     game_id = None
     if game_code:
-        game_result = await db.execute(select(Game).where(Game.code == game_code))
-        game = game_result.scalar_one_or_none()
-        if not game:
-            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
-        game_id = game.id
+        game_id = (await get_game_by_code(db, game_code)).id
 
     repo = CatalogRepository(db)
     sets = await repo.get_distinct_sets(game_id)
@@ -318,7 +311,7 @@ async def get_sets(
 async def get_rarities(
     game_code: str | None = Query(None, description="Game code filter"),
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> list[str]:
     """Get all distinct rarity values.
 
@@ -329,11 +322,7 @@ async def get_rarities(
     # Get game_id if game_code is provided
     game_id = None
     if game_code:
-        game_result = await db.execute(select(Game).where(Game.code == game_code))
-        game = game_result.scalar_one_or_none()
-        if not game:
-            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
-        game_id = game.id
+        game_id = (await get_game_by_code(db, game_code)).id
 
     repo = CatalogRepository(db)
     rarities = await repo.get_distinct_rarities(game_id)
@@ -346,7 +335,7 @@ async def get_rarities(
 async def get_types(
     game_code: str | None = Query(None, description="Game code filter"),
     ctx: RequestContext = Depends(get_request_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db_session),
 ) -> list[str]:
     """Get all distinct card types.
 
@@ -357,11 +346,7 @@ async def get_types(
     # Get game_id if game_code is provided
     game_id = None
     if game_code:
-        game_result = await db.execute(select(Game).where(Game.code == game_code))
-        game = game_result.scalar_one_or_none()
-        if not game:
-            raise HTTPException(status_code=404, detail=f"Game '{game_code}' not found")
-        game_id = game.id
+        game_id = (await get_game_by_code(db, game_code)).id
 
     repo = CatalogRepository(db)
     types = await repo.get_distinct_types(game_id)

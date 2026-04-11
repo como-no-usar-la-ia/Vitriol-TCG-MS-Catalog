@@ -217,16 +217,9 @@ async def cleanup_asyncio_tasks():
                     task_info.append(f"{t.get_name()} (done={t.done()}, cancelled={t.cancelled()})")
             pytest.fail(f"Timeout waiting for tasks to cancel: {task_info}")
 
-    # Close NATS connections if they exist
-    try:
-        from catalog_service.nats.client import _nats_service, close_nats_service
-        if _nats_service is not None:
-            await close_nats_service()
-    except ImportError:
-        # NATS module not available in some test contexts
-        pass
-    except Exception as e:
-        pytest.fail(f"Failed to close NATS service during cleanup: {e}")
+    # No se limpian conexiones NATS aquí — los tests unitarios no usan NATS real.
+    # Los tests de integración manejan su propio ciclo de vida vía fixtures
+    # (nats_client, clean_streams).
 
     # Verify no tasks remain (except current)
     final_tasks = [t for t in asyncio.all_tasks() if t != asyncio.current_task()]

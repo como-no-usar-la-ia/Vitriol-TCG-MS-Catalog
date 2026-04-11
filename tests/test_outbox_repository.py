@@ -42,37 +42,32 @@ class TestOutboxRepository:
     @pytest.mark.asyncio
     async def test_get_unpublished(self, mock_db_session):
         """Test getting unpublished events."""
-        # Mock response - must match SQL query order in outbox.py:
-        # SELECT id, service_name, event_id, event_type, schema_version,
-        #        occurred_at, producer, topic, partition_key,
-        #        tenant_id, user_id, correlation_id, idempotency_key,
-        #        payload, published, published_at, retry_count, last_error,
-        #        created_at
-        mock_rows = MagicMock()
-        test_row = [
-            str(uuid.uuid4()),  # id (0)
-            "catalog",  # service_name (1)
-            str(uuid.uuid4()),  # event_id (2)
-            "evt.test.event.v1",  # event_type (3)
-            1,  # schema_version (4)
-            "2024-01-01T00:00:00Z",  # occurred_at (5)
-            "test-service",  # producer (6)
-            "evt.test.event.v1",  # topic (7)
-            "tenant-123:user123",  # partition_key (8)
-            "tenant-123",  # tenant_id (9)
-            "user123",  # user_id (10)
-            "corr123",  # correlation_id (11)
-            "idemp123",  # idempotency_key (12)
-            '{"test": "data"}',  # payload (13)
-            False,  # published (14)
-            None,  # published_at (15)
-            0,  # retry_count (16)
-            None,  # last_error (17)
-            "2024-01-01T00:00:00Z",  # created_at (18)
-        ]
-        mock_rows.__iter__ = lambda self: iter([test_row])
+        # Mock response - uses named column mapping (no positional indices).
+        test_mapping = {
+            "id": str(uuid.uuid4()),
+            "service_name": "catalog",
+            "event_id": str(uuid.uuid4()),
+            "event_type": "evt.test.event.v1",
+            "schema_version": 1,
+            "occurred_at": "2024-01-01T00:00:00Z",
+            "producer": "test-service",
+            "topic": "evt.test.event.v1",
+            "partition_key": "tenant-123:user123",
+            "tenant_id": "tenant-123",
+            "user_id": "user123",
+            "correlation_id": "corr123",
+            "idempotency_key": "idemp123",
+            "payload": '{"test": "data"}',
+            "published": False,
+            "published_at": None,
+            "retry_count": 0,
+            "last_error": None,
+            "created_at": "2024-01-01T00:00:00Z",
+        }
+        mock_mapping_result = MagicMock()
+        mock_mapping_result.__iter__ = lambda self: iter([test_mapping])
         mock_result = MagicMock()
-        mock_result.__iter__ = lambda self: iter(mock_rows)
+        mock_result.mappings = MagicMock(return_value=mock_mapping_result)
         mock_db_session.execute.return_value = mock_result
 
         repo = OutboxRepository(mock_db_session)

@@ -1,6 +1,10 @@
 # Multi-stage build for Catalog Service
 FROM python:3.11-slim
 
+# Defaults: docker-compose (context: project root). CI: --build-arg SVC=. --build-arg PKGS=vendor
+ARG SVC=microservices/catalog
+ARG PKGS=packages
+
 WORKDIR /app
 
 # Install runtime dependencies and build tools
@@ -9,15 +13,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy shared packages source
-COPY packages/mtcg-common/src/mtcg_common /app/mtcg_common/
-COPY packages/events/src/mtcg_events /app/mtcg_events/
-COPY packages/mtcg-nats-common/src/mtcg_nats_common /app/mtcg_nats_common/
+COPY ${PKGS}/mtcg-common/src/mtcg_common /app/mtcg_common/
+COPY ${PKGS}/events/src/mtcg_events /app/mtcg_events/
+COPY ${PKGS}/mtcg-nats-common/src/mtcg_nats_common /app/mtcg_nats_common/
 
 # Copy service source
-COPY microservices/catalog/src/catalog_service /app/catalog_service/
+COPY ${SVC}/src/catalog_service /app/catalog_service/
 
 # Copy pyproject.toml for dependencies
-COPY microservices/catalog/pyproject.toml /tmp/pyproject.toml
+COPY ${SVC}/pyproject.toml /tmp/pyproject.toml
 
 # Install external dependencies only
 RUN pip install --no-cache-dir fastapi uvicorn sqlalchemy asyncpg pgvector nats-py httpx pydantic pydantic-settings python-dotenv click prometheus-client structlog

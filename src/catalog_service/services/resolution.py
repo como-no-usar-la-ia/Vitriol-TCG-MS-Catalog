@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mtcg_events.events.catalog import CandidateCard, ResolvedCardInfo
 from mtcg_events.types import ResolutionReason
 
-from catalog_service.db.models import CatalogItem, CatalogItemExternalId
+from catalog_service.db.models import CatalogItem, CatalogItemExternalId, Game
 from catalog_service.db.repository import CatalogRepository
 from catalog_service.adapters.scryfall import ScryfallAdapter
 
@@ -137,8 +137,6 @@ class CardResolutionService:
 
     async def _get_game_id(self, game_code: str) -> UUID | None:
         """Get game UUID from code."""
-        from catalog_service.db.models import Game
-
         stmt = select(Game.id).where(Game.code == game_code)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -201,6 +199,8 @@ class CardResolutionService:
 
     async def _resolve_via_scryfall(self, raw_text: str, game_id: UUID) -> ResolutionResult:
         """Fallback to Scryfall when not found locally."""
+        from catalog_service.adapters.scryfall import ScryfallAPIError
+
         try:
             async with ScryfallAdapter() as adapter:
                 results = await adapter.search_by_name(raw_text)
@@ -229,8 +229,8 @@ class CardResolutionService:
                 candidates=candidates,
             )
 
-        except Exception as e:
-            logger.error(f"Error resolving via Scryfall: {e}")
+        except (ScryfallAPIError, OSError) as e:
+            logger.error(f"Scryfall unavailable during resolution: {e}")
             return ResolutionResult(
                 is_resolved=False,
                 reason=ResolutionReason.NOT_FOUND,

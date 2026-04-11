@@ -132,12 +132,7 @@ class TestCardResolutionServiceResolve:
 
     @pytest.mark.asyncio
     async def test_resolve_empty_local_falls_back_to_scryfall(self):
-        """DB vacía + Scryfall devuelve resultados → not resolved.
-
-        NOTA: resolution.py usa ResolutionReason.NOT_IN_CATALOG que no existe en el
-        enum (bug conocido). El except captura el AttributeError y devuelve NOT_FOUND.
-        Este test documenta el comportamiento actual, no el intencional.
-        """
+        """DB vacía + Scryfall devuelve resultados → NOT_IN_CATALOG con candidatos."""
         game_id = uuid.uuid4()
         session = _make_session_with_game_id(game_id)
         service = CardResolutionService(session)
@@ -159,9 +154,11 @@ class TestCardResolutionServiceResolve:
 
             result = await service.resolve("Lightning Bolt", game_code="mtg")
 
-        # El except captura AttributeError de NOT_IN_CATALOG → devuelve NOT_FOUND
         assert result.is_resolved is False
-        assert result.reason == ResolutionReason.NOT_FOUND
+        assert result.reason == ResolutionReason.NOT_IN_CATALOG
+        assert result.candidates is not None
+        assert len(result.candidates) == 1
+        assert result.candidates[0].name == "Lightning Bolt"
 
     @pytest.mark.asyncio
     async def test_resolve_scryfall_not_found_returns_not_found(self):
@@ -202,7 +199,7 @@ class TestCardResolutionServiceResolve:
 
     @pytest.mark.asyncio
     async def test_resolve_scryfall_error_returns_not_found(self):
-        """Si ScryfallAdapter lanza excepción → NOT_FOUND (no propaga)."""
+        """Si ScryfallAdapter lanza ScryfallAPIError → NOT_FOUND (no propaga)."""
         game_id = uuid.uuid4()
         session = _make_session_with_game_id(game_id)
         service = CardResolutionService(session)
@@ -212,8 +209,12 @@ class TestCardResolutionServiceResolve:
         ), patch(
             "catalog_service.services.resolution.ScryfallAdapter"
         ) as mock_adapter_cls:
+            from catalog_service.adapters.scryfall import ScryfallAPIError
+
             mock_adapter = AsyncMock()
-            mock_adapter.search_by_name = AsyncMock(side_effect=Exception("Network error"))
+            mock_adapter.search_by_name = AsyncMock(
+                side_effect=ScryfallAPIError("API error", status_code=500)
+            )
             mock_adapter.__aenter__ = AsyncMock(return_value=mock_adapter)
             mock_adapter.__aexit__ = AsyncMock(return_value=None)
             mock_adapter_cls.return_value = mock_adapter

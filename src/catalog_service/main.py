@@ -1,7 +1,6 @@
 """Catalog Service entry point."""
 
 import asyncio
-import logging
 import signal
 import sys
 from contextlib import asynccontextmanager
@@ -10,27 +9,27 @@ import click
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from catalog_service.api.routes import router
-from catalog_service.config import get_settings
-from catalog_service.database import (
-    async_session_maker,
-    close_db as close_db_engine,
-    get_db_session,
-    init_db,
-)
-from catalog_service.adapters.lairen import LairenAdapter, get_lairen_adapter
-from catalog_service.adapters.scryfall import ScryfallAdapter
-from catalog_service.db.models import Game
-from catalog_service.db.repository import CatalogRepository
 from mtcg_common.logging import configure_logging, get_logger
 from mtcg_common.metrics import (
     PrometheusASGIMiddleware,
     init_metrics,
     metrics_endpoint,
 )
+from sqlalchemy import select
+
+from catalog_service.adapters import get_adapter
+from catalog_service.adapters.scryfall import ScryfallAdapter
+from catalog_service.api.routes import router
+from catalog_service.config import get_settings
+from catalog_service.database import (
+    close_db as close_db_engine,
+)
+from catalog_service.database import (
+    get_db_session,
+    init_db,
+)
+from catalog_service.db.models import Game
+from catalog_service.db.repository import CatalogRepository
 
 settings = get_settings()
 
@@ -43,17 +42,6 @@ configure_logging(
 )
 
 logger = get_logger(__name__)
-
-
-# FastAPI dependency for database session
-async def get_db() -> AsyncSession:  # type: ignore
-    """Get database session (auto-managed by FastAPI)."""
-    async with async_session_maker() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
 
 
 @asynccontextmanager
@@ -94,13 +82,8 @@ app = FastAPI(
 # Prometheus metrics middleware (must be first)
 app.add_middleware(PrometheusASGIMiddleware, app_name="catalog-service")
 
-# Include routes with proper dependency injection
-from catalog_service.api import routes as api_routes
-
+# Include routes
 app.include_router(router)
-
-# Override the placeholder get_db dependency with the real implementation
-app.dependency_overrides[api_routes.get_db] = get_db
 
 # Exception handlers
 @app.exception_handler(Exception)
@@ -186,15 +169,14 @@ def import_catalog(game: str):
                 logger.error(f"Game '{game}' not found in database")
                 return
 
-            # Select adapter based on game
-            if game == "mtg":
-                adapter = ScryfallAdapter()
-            elif game == "lairen":
-                adapter = get_lairen_adapter()
-            else:
+            # Seleccionar adaptador según el juego
+            try:
+                adapter_factory = get_adapter(game)
+            except ValueError:
                 logger.error(f"No adapter available for game: {game}")
                 return
 
+            adapter = adapter_factory()
             try:
                 cards = await adapter.fetch_bulk_data()
             finally:
@@ -237,15 +219,15 @@ def import_translations(lang: str, dry_run: bool):
         catalog-service import-translations --lang es
         catalog-service import-translations --lang all --dry-run
     """
-    SUPPORTED_LANGS = ["es", "fr", "it", "pt", "de"]
+    supported_langs = ["es", "fr", "it", "pt", "de"]
 
     async def do_import():
-        langs_to_import = SUPPORTED_LANGS if lang == "all" else [lang]
+        langs_to_import = supported_langs if lang == "all" else [lang]
 
-        if lang != "all" and lang not in SUPPORTED_LANGS:
+        if lang != "all" and lang not in supported_langs:
             logger.error(
                 "Unsupported language: %s. Must be one of: %s or 'all'",
-                lang, ", ".join(SUPPORTED_LANGS),
+                lang, ", ".join(supported_langs),
             )
             return
 
@@ -377,13 +359,13 @@ def run_consumer():
     """Run the NATS event consumer."""
 
     async def start_consumer():
-        from catalog_service.nats.client import get_nats_service, close_nats_service
         from catalog_service.nats.consumer import IngestAcceptedConsumer
         from catalog_service.nats.handlers import IngestAcceptedHandler
+        from catalog_service.nats.manager import NatsService, NatsServiceManager
         from catalog_service.services.resolution import CardResolutionService
 
-        # Initialize NATS
-        nats_service = await get_nats_service()
+        manager = NatsServiceManager(service_factory=NatsService)
+        nats_service = await manager.get_service()
 
         # Get settings for resolution service
         settings = get_settings()
@@ -416,7 +398,7 @@ def run_consumer():
         except KeyboardInterrupt:
             logger.info("Received interrupt, shutting down...")
             await consumer.stop()
-            await close_nats_service()
+            await manager.close()
 
     asyncio.run(start_consumer())
 
@@ -426,11 +408,11 @@ def run_outbox_relay():
     """Run the outbox relay to publish events to NATS."""
 
     async def start_relay():
-        from catalog_service.nats.client import get_nats_service, close_nats_service
+        from catalog_service.nats.manager import NatsService, NatsServiceManager
         from catalog_service.nats.publisher import OutboxRelay
 
-        # Initialize NATS
-        nats_service = await get_nats_service()
+        manager = NatsServiceManager(service_factory=NatsService)
+        nats_service = await manager.get_service()
 
         # Create and start relay
         relay = OutboxRelay(
@@ -450,7 +432,7 @@ def run_outbox_relay():
         except KeyboardInterrupt:
             logger.info("Received interrupt, shutting down...")
             await relay.stop()
-            await close_nats_service()
+            await manager.close()
 
     asyncio.run(start_relay())
 
@@ -460,11 +442,11 @@ def run_dlq_consumer():
     """Run the DLQ consumer to monitor failed messages."""
 
     async def start_dlq_consumer():
-        from catalog_service.nats.client import get_nats_service, close_nats_service
         from catalog_service.nats.dlq_consumer import DLQConsumer
+        from catalog_service.nats.manager import NatsService, NatsServiceManager
 
-        # Initialize NATS
-        nats_service = await get_nats_service()
+        manager = NatsServiceManager(service_factory=NatsService)
+        nats_service = await manager.get_service()
 
         # Create and start DLQ consumer
         dlq_consumer = DLQConsumer(
@@ -484,7 +466,7 @@ def run_dlq_consumer():
         except KeyboardInterrupt:
             logger.info("Received interrupt, shutting down...")
             await dlq_consumer.stop()
-            await close_nats_service()
+            await manager.close()
 
     asyncio.run(start_dlq_consumer())
 

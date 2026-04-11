@@ -43,8 +43,4 @@ class NatsService(BaseNatsService):
         )
 
 
-# Legacy singleton (deprecated - use NatsServiceManager instead)
-# Import get_nats_service from manager.py for new code
-from catalog_service.nats.manager import get_nats_service, close_nats_service  # noqa: E402,F401
-
-__all__ = ["NatsService", "get_nats_service", "close_nats_service"]
+__all__ = ["NatsService"]
