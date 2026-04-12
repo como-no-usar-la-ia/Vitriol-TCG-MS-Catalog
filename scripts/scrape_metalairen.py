@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from fix_lairen_accents import fix_text as _fix_accents
+
 import requests
 from bs4 import BeautifulSoup
 
@@ -300,12 +302,12 @@ def normalize_card(raw_card: dict[str, Any]) -> dict[str, Any]:
         Normalized card dictionary
     """
     # Extract base fields (handle None values)
-    name = (raw_card.get("nombre") or "").strip()
+    name = _fix_accents((raw_card.get("nombre") or "").strip())
     card_type = raw_card.get("tipo") or "UNIDAD"
     rarity = raw_card.get("rareza") or "BRONCE"
     cost = raw_card.get("coste") or 0
     expansion = raw_card.get("expansion") or "BASE"
-    text = raw_card.get("text") or ""
+    text = _fix_accents(raw_card.get("text") or "")
     image_url = raw_card.get("imagen") or ""
 
     # Build subtypes list (subtipo1, subtipo2, subtipo3, subtipo4)
