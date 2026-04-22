@@ -360,6 +360,10 @@ class ScryfallAdapter(GameAdapter):
         if raw_card.get("prices"):
             attributes["prices"] = raw_card["prices"]
 
+        # Legalities (format legality for search filtering)
+        if raw_card.get("legalities"):
+            attributes["legalities"] = raw_card["legalities"]
+
         return CatalogCardData(
             game_id=self.GAME_ID,  # Will be resolved to UUID
             canonical_name=name,
