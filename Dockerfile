@@ -20,6 +20,9 @@ COPY ${PKGS}/mtcg-nats-common/src/mtcg_nats_common /app/mtcg_nats_common/
 # Copy service source
 COPY ${SVC}/src/catalog_service /app/catalog_service/
 
+# Copy static data (lairen_cards.json y otros)
+COPY ${SVC}/data /app/data/
+
 # Copy pyproject.toml for dependencies
 COPY ${SVC}/pyproject.toml /tmp/pyproject.toml
 
