@@ -201,6 +201,35 @@ class TestNormalizeCard:
         assert "é" not in slug
         assert "ó" not in slug
 
+    def test_slug_strips_comma_from_name(self, acented_card_dict):
+        """Las comas del nombre de la carta no deben aparecer en el slug."""
+        # acented_card_dict tiene name="Yorō, leyenda del fin" con coma
+        adapter = LairenAdapter(cards_data=[acented_card_dict])
+        result = adapter.normalize_card(acented_card_dict)
+        slug = result.external_ids["slug"]
+        assert "," not in slug
+
+    def test_slug_no_spaces(self):
+        """El slug no debe contener espacios, aunque set_code los tenga."""
+        card = {
+            "name": "EL GARRUANO, LEYENDA DE HAMRRA",
+            "set_code": "TRONO COMPARTIDO",
+            "collector_number": "173",
+            "rarity": "legendary",
+            "type_line": "Criatura Legendaria",
+            "oracle_text": "Texto.",
+            "mana_cost": "6",
+            "cmc": 6.0,
+            "attributes": {},
+            "image_uri": "https://example.com/garruano.jpg",
+        }
+        adapter = LairenAdapter(cards_data=[card])
+        result = adapter.normalize_card(card)
+        slug = result.external_ids["slug"]
+        assert " " not in slug
+        assert "," not in slug
+        assert "trono-compartido" in slug
+
     def test_attributes_passed_through(self, sample_card_dict):
         """Los atributos específicos de Lairen se preservan en attributes."""
         adapter = LairenAdapter(cards_data=[sample_card_dict])
