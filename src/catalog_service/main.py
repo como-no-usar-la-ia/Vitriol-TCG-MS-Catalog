@@ -30,6 +30,7 @@ from catalog_service.database import (
 )
 from catalog_service.db.models import Game
 from catalog_service.db.repository import CatalogRepository
+from catalog_service.startup import retry_with_backoff
 
 settings = get_settings()
 
@@ -56,9 +57,9 @@ async def lifespan(app: FastAPI):
         environment=settings.environment if hasattr(settings, "environment") else "development",
     )
 
-    # Initialize database
+    # Initialize database (con reintentos: postgres puede tardar en compose)
     try:
-        await init_db()
+        await retry_with_backoff("database connection", init_db)
         logger.info("Database connection established")
     except Exception as e:
         logger.error("Failed to connect to database", error=str(e))
@@ -365,7 +366,7 @@ def run_consumer():
         from catalog_service.services.resolution import CardResolutionService
 
         manager = NatsServiceManager(service_factory=NatsService)
-        nats_service = await manager.get_service()
+        nats_service = await retry_with_backoff("NATS JetStream connection", manager.get_service)
 
         # Get settings for resolution service
         settings = get_settings()
@@ -412,7 +413,7 @@ def run_outbox_relay():
         from catalog_service.nats.publisher import OutboxRelay
 
         manager = NatsServiceManager(service_factory=NatsService)
-        nats_service = await manager.get_service()
+        nats_service = await retry_with_backoff("NATS JetStream connection", manager.get_service)
 
         # Create and start relay
         relay = OutboxRelay(
@@ -446,7 +447,7 @@ def run_dlq_consumer():
         from catalog_service.nats.manager import NatsService, NatsServiceManager
 
         manager = NatsServiceManager(service_factory=NatsService)
-        nats_service = await manager.get_service()
+        nats_service = await retry_with_backoff("NATS JetStream connection", manager.get_service)
 
         # Create and start DLQ consumer
         dlq_consumer = DLQConsumer(
