@@ -10,3 +10,11 @@ include:
   - project: '$CI_PROJECT_NAMESPACE/ci-templates'
     file: '/templates/microservice.yml'
     ref: master
+
+# Gate local de deploy:prod (mismo contrato que VIT-65 en ci-templates):
+# sin DEPLOY_PROD_ENABLED=true en las vars de grupo el job no se crea y la
+# pipeline de master no intenta deploy a .101 antes del cutover (VIT-64, fase 3).
+# Removible cuando el gate del template esté mergeado.
+deploy:prod:
+  rules:
+    - if: '$DEPLOY_PROD_ENABLED == "true" && $CI_COMMIT_BRANCH == "master"'
