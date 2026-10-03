@@ -4,7 +4,7 @@ variables:
   SERVICE_PORT_DEV: "18001"
   SERVICE_HEALTH_PATH: /catalog/health
   PYTHON_VERSION: "3.11"
-  PACKAGES: "mtcg-common events mtcg-nats-common"
+  PACKAGES: "mtcg-common events mtcg-nats-common mtcg-common-tests"
 
 include:
   - project: '$CI_PROJECT_NAMESPACE/ci-templates'
