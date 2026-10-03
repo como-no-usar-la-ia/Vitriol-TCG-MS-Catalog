@@ -1,0 +1,9 @@
+# Contexto de build en CI: NO excluir vendor/ (el build lo copia)
+.git
+.venv
+.claude
+**/__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache

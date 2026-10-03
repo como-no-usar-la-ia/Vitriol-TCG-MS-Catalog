@@ -324,6 +324,15 @@ LAIREN_CARDS = [
 ]
 
 
+def _default_cards_json_path() -> Path | None:
+    """Primer lairen_cards.json existente entre CWD y el layout fuente."""
+    candidates = [
+        Path.cwd() / "data" / "lairen_cards.json",
+        Path(__file__).parent.parent.parent / "data" / "lairen_cards.json",
+    ]
+    return next((path for path in candidates if path.exists()), None)
+
+
 class LairenAdapter(GameAdapter):
     """Lairen TCG adapter using static/manual card data.
 
@@ -350,9 +359,11 @@ class LairenAdapter(GameAdapter):
                        If None, attempts to load from data/lairen_cards.json
         """
         if cards_data is None:
-            # Try to load from JSON file first
-            json_path = Path(__file__).parent.parent.parent / "data" / "lairen_cards.json"
-            if json_path.exists():
+            # Try to load from JSON file first. Se sondea CWD primero para que
+            # funcione igual desde el repo que con el paquete instalado en la
+            # imagen (WORKDIR /app con data/ copiada ahí).
+            json_path = _default_cards_json_path()
+            if json_path is not None:
                 logger.info(f"Loading Lairen cards from {json_path}")
                 try:
                     cards_data = self._load_from_json(json_path)
@@ -390,7 +401,7 @@ class LairenAdapter(GameAdapter):
         elif isinstance(data, dict) and "cards" in data:
             return data["cards"]
         else:
-            raise ValueError(f"Invalid JSON format: expected list or object with 'cards' key")
+            raise ValueError("Invalid JSON format: expected list or object with 'cards' key")
 
     @classmethod
     def from_json_file(cls, json_path: Path) -> "LairenAdapter":

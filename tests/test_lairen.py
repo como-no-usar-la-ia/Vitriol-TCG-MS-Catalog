@@ -2,17 +2,16 @@
 
 import json
 from datetime import date
-from pathlib import Path
 
 import pytest
 
+from catalog_service.adapters.base import CatalogCardData
 from catalog_service.adapters.lairen import (
     LAIREN_CARDS,
     LairenAdapter,
+    _default_cards_json_path,
     get_lairen_adapter,
 )
-from catalog_service.adapters.base import CatalogCardData
-
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -65,21 +64,29 @@ def json_cards_list(sample_card_dict) -> list[dict]:
 class TestLairenAdapterInit:
     """Tests de inicialización del adaptador."""
 
-    def test_default_uses_hardcoded_cards_when_no_json_file(self):
+    def test_default_uses_hardcoded_cards_when_no_json_file(self, monkeypatch):
         """Sin JSON en disco, usa LAIREN_CARDS hardcodeado."""
+        monkeypatch.setattr(
+            "catalog_service.adapters.lairen._default_cards_json_path", lambda: None
+        )
         adapter = LairenAdapter()
         assert len(adapter._cards_data) == len(LAIREN_CARDS)
 
-    def test_loads_from_json_file_when_exists(self, tmp_path, json_cards_list):
-        """Si existe data/lairen_cards.json relativo al módulo, lo carga."""
-        # Crea el archivo en la ruta que el adaptador esperaría
-        adapter_dir = Path(__file__).parent.parent / "src" / "catalog_service" / "adapters"
-        data_dir = adapter_dir.parent.parent.parent / "data"
-        data_dir.mkdir(parents=True, exist_ok=True)
-        json_file = data_dir / "lairen_cards.json"
+    def test_default_loads_json_from_cwd_when_exists(self, tmp_path, monkeypatch, json_cards_list):
+        """Con data/lairen_cards.json en CWD (layout de la imagen), lo carga."""
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        (data_dir / "lairen_cards.json").write_text(
+            json.dumps(json_cards_list), encoding="utf-8"
+        )
+        monkeypatch.chdir(tmp_path)
 
-        # Solo hacemos el test si el directorio es temporal (no interferir con prod)
-        # Usamos from_json_file en su lugar para evitar side effects
+        adapter = LairenAdapter()
+
+        assert len(adapter._cards_data) == len(json_cards_list)
+
+    def test_loads_from_json_file_when_exists(self, tmp_path, json_cards_list):
+        """Carga cartas de un archivo JSON explícito."""
         json_path = tmp_path / "lairen_cards.json"
         json_path.write_text(json.dumps(json_cards_list), encoding="utf-8")
 
@@ -91,6 +98,28 @@ class TestLairenAdapterInit:
         custom_cards = [sample_card_dict, sample_card_dict]
         adapter = LairenAdapter(cards_data=custom_cards)
         assert len(adapter._cards_data) == 2
+
+
+# ── TestDefaultCardsJsonPath ──────────────────────────────────────────────────
+
+class TestDefaultCardsJsonPath:
+    """Tests de resolución de la ruta por defecto de lairen_cards.json."""
+
+    def test_prefiere_el_archivo_en_cwd(self, tmp_path, monkeypatch, json_cards_list):
+        """Si CWD tiene data/lairen_cards.json (layout imagen), lo devuelve."""
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        json_file = data_dir / "lairen_cards.json"
+        json_file.write_text(json.dumps(json_cards_list), encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+
+        assert _default_cards_json_path() == json_file
+
+    def test_devuelve_none_si_ningun_candidato_existe(self, tmp_path, monkeypatch):
+        """Sin JSON en CWD ni en el layout fuente, devuelve None."""
+        monkeypatch.chdir(tmp_path)
+
+        assert _default_cards_json_path() is None
 
 
 # ── TestLoadFromJson ──────────────────────────────────────────────────────────
@@ -290,8 +319,11 @@ class TestFetchBulkData:
     """Tests de fetch_bulk_data."""
 
     @pytest.mark.asyncio
-    async def test_returns_normalized_cards_for_all_hardcoded_data(self):
+    async def test_returns_normalized_cards_for_all_hardcoded_data(self, monkeypatch):
         """Devuelve una carta normalizada por cada carta en LAIREN_CARDS."""
+        monkeypatch.setattr(
+            "catalog_service.adapters.lairen._default_cards_json_path", lambda: None
+        )
         adapter = LairenAdapter()
         results = await adapter.fetch_bulk_data()
         assert len(results) == len(LAIREN_CARDS)
