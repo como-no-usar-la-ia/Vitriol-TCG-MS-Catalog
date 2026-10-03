@@ -13,6 +13,8 @@ from sqlalchemy import select, text
 from catalog_service.db.models import CatalogItem, Game
 from catalog_service.db.repository import CatalogRepository
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.mark.asyncio
 async def test_catalog_item_crud_workflow(

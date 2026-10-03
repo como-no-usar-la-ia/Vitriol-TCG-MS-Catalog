@@ -17,6 +17,8 @@ from sqlalchemy import text
 from catalog_service.nats.consumer import IngestAcceptedConsumer
 from catalog_service.nats.publisher import OutboxRelay
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.mark.asyncio
 async def test_outbox_relay_publishes_to_nats(
