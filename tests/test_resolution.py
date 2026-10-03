@@ -4,11 +4,10 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from mtcg_events.types import ResolutionReason
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalog_service.services.resolution import CardResolutionService, ResolutionResult
-from mtcg_events.types import ResolutionReason
-
+from catalog_service.services.resolution import CardResolutionService
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 

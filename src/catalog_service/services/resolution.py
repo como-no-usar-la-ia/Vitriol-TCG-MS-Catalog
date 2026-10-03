@@ -5,15 +5,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from mtcg_events.events.catalog import CandidateCard, ResolvedCardInfo
+from mtcg_events.types import ResolutionReason
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mtcg_events.events.catalog import CandidateCard, ResolvedCardInfo
-from mtcg_events.types import ResolutionReason
-
-from catalog_service.db.models import CatalogItem, CatalogItemExternalId, Game
-from catalog_service.db.repository import CatalogRepository
 from catalog_service.adapters.scryfall import ScryfallAdapter
+from catalog_service.db.models import CatalogItem, Game
+from catalog_service.db.repository import CatalogRepository
 
 if TYPE_CHECKING:
     from catalog_service.config import Settings
@@ -65,11 +64,6 @@ class CardResolutionService:
             self._search_limit = 10
             self._max_candidates = 5
             self._max_fallback_candidates = 5
-
-    @property
-    def CONFIDENCE_THRESHOLD(self) -> float:
-        """Confidence threshold for auto-resolution (deprecated: use _confidence_threshold)."""
-        return self._confidence_threshold
 
     async def resolve(
         self,

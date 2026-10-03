@@ -1,8 +1,7 @@
 """Tests for NATS consumer."""
 
 import asyncio
-import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -168,7 +167,7 @@ class TestIngestAcceptedConsumer:
                 message_delivered = True
                 return [mock_msg]
             # After message or limit, timeout to allow loop to check _running
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
 
         mock_subscription.fetch = AsyncMock(side_effect=fetch_one_message)
         mock_subscription.unsubscribe = AsyncMock()
@@ -185,7 +184,7 @@ class TestIngestAcceptedConsumer:
         # Wait for handler to be called (replaces arbitrary sleep)
         try:
             await asyncio.wait_for(handler_called.wait(), timeout=2.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await consumer.stop()
             try:
                 await start_task
@@ -199,7 +198,7 @@ class TestIngestAcceptedConsumer:
         # Wait for graceful shutdown
         try:
             await asyncio.wait_for(start_task, timeout=2.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             start_task.cancel()
             try:
                 await start_task
@@ -225,7 +224,7 @@ class TestIngestAcceptedConsumer:
             nonlocal fetch_count
             fetch_count += 1
             # Timeout to make loop check _running quickly
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
 
         mock_subscription.fetch = AsyncMock(side_effect=fetch_with_counter)
         mock_subscription.unsubscribe = AsyncMock()
@@ -248,7 +247,7 @@ class TestIngestAcceptedConsumer:
         # Wait for completion
         try:
             await asyncio.wait_for(start_task, timeout=0.5)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             start_task.cancel()
             try:
                 await start_task

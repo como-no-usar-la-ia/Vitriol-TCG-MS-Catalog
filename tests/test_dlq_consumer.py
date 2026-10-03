@@ -87,7 +87,7 @@ class TestDLQConsumer:
         await consumer.stop()
         try:
             await asyncio.wait_for(start_task, timeout=1.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             start_task.cancel()
             try:
                 await start_task

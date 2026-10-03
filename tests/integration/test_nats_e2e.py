@@ -28,8 +28,9 @@ async def test_outbox_relay_publishes_to_nats(
     """Test that outbox relay correctly publishes events to NATS."""
 
     # Create a resolved event in the outbox
-    from catalog_service.db.outbox import OutboxRepository
     from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     event_id = uuid.uuid4()
     event = EventEnvelope(
@@ -154,7 +155,7 @@ async def test_consumer_handles_invalid_events_gracefully(
             msg = messages[message_index[0]]
             message_index[0] += 1
             return [msg]
-        raise asyncio.TimeoutError()
+        raise TimeoutError()
 
     mock_subscription.fetch = AsyncMock(side_effect=fetch_messages)
     mock_subscription.unsubscribe = AsyncMock()
@@ -185,7 +186,7 @@ async def test_consumer_handles_invalid_events_gracefully(
     # Wait for shutdown
     try:
         await asyncio.wait_for(consumer_task, timeout=2.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         consumer_task.cancel()
         try:
             await consumer_task
@@ -207,8 +208,9 @@ async def test_outbox_poison_queue_cleanup(
     integration_cleanup_sample_data,
 ):
     """Test that poison messages can be moved and cleaned up."""
-    from catalog_service.db.outbox import OutboxRepository
     from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     event_id = uuid.uuid4()
     event = EventEnvelope(
@@ -276,8 +278,9 @@ async def test_outbox_service_isolation(
     integration_cleanup_sample_data,
 ):
     """Test that outbox events from different services are properly isolated."""
-    from catalog_service.db.outbox import OutboxRepository
     from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     # Create catalog events
     catalog_events = []

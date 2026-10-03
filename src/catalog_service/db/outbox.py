@@ -2,15 +2,16 @@
 
 import json
 import logging
-import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
 
-from mtcg_events.envelope import EventEnvelope
 from mtcg_nats_common import (
     BaseOutboxRepository,
+)
+from mtcg_nats_common import (
     OutboxEventRow as BaseOutboxEventRow,
+)
+from mtcg_nats_common import (
     ProcessedEventRepository as BaseProcessedEventRepository,
 )
 from sqlalchemy import text

@@ -3,7 +3,6 @@
 
 import asyncio
 import logging
-from sqlalchemy import select
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -25,7 +24,7 @@ async def test_scryfall_fetch():
         # Just get the bulk info, not the full data
         bulk_info = await adapter._client.get_bulk_data_types()
 
-        logger.info(f"Available bulk data types:")
+        logger.info("Available bulk data types:")
         for item in bulk_info.get("data", []):
             logger.info(f"  - {item.get('type')}: {item.get('name')} ({item.get('object', 'N/A')})")
 
@@ -91,7 +90,7 @@ async def test_normalize_card():
 
     normalized = adapter.normalize_card(test_card)
 
-    logger.info(f"Normalized card:")
+    logger.info("Normalized card:")
     logger.info(f"  Name: {normalized.canonical_name}")
     logger.info(f"  Set: {normalized.set_code} #{normalized.collector_number}")
     logger.info(f"  Rarity: {normalized.rarity}")

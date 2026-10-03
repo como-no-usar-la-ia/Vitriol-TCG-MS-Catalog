@@ -1,12 +1,12 @@
 """Tests for OutboxRepository."""
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
-
-from catalog_service.db.outbox import OutboxRepository, OutboxEvent
 from mtcg_events.envelope import EventEnvelope
+
+from catalog_service.db.outbox import OutboxEvent, OutboxRepository
 
 
 @pytest.fixture

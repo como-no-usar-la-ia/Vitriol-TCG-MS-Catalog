@@ -3,21 +3,14 @@
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncGenerator, Generator
-from datetime import date
-from typing import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
 from nats.aio.client import Client as NATSClient
-from nats.js import JetStreamContext
-from sqlalchemy.pool import NullPool
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_service.adapters.base import CatalogCardData
-from catalog_service.db.models import Base, Game, CatalogItem
 
 # Test NATS URL (isolated test NATS on port 4223)
 TEST_NATS_URL = os.environ.get("TEST_NATS_URL", "__REDACTADO_NATS_USER_PASS__//localhost:4223")
@@ -209,7 +202,7 @@ async def cleanup_asyncio_tasks():
             for result in results:
                 if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
                     pytest.fail(f"Task raised exception during cleanup: {result}")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # If timeout, some tasks didn't cancel properly - report them
             task_info = []
             for t in new_tasks:
@@ -383,8 +376,9 @@ def sample_resolved_result():
 
     Evita la construcción inline repetida en test_nats_handler.py.
     """
-    from catalog_service.services.resolution import ResolutionResult
     from mtcg_events.events.catalog import ResolvedCardInfo
+
+    from catalog_service.services.resolution import ResolutionResult
 
     item_id = uuid.uuid4()
     return ResolutionResult(
@@ -412,9 +406,10 @@ def sample_unresolved_result():
 
     Para tests de resolución parcial/ambigua.
     """
-    from catalog_service.services.resolution import ResolutionResult
-    from mtcg_events.types import ResolutionReason
     from mtcg_events.events.catalog import CandidateCard
+    from mtcg_events.types import ResolutionReason
+
+    from catalog_service.services.resolution import ResolutionResult
 
     return ResolutionResult(
         is_resolved=False,

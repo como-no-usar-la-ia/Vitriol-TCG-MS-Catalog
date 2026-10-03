@@ -10,8 +10,8 @@ from datetime import date
 import pytest
 from sqlalchemy import select, text
 
+from catalog_service.db.models import CatalogItem, Game
 from catalog_service.db.repository import CatalogRepository
-from catalog_service.db.models import Game, CatalogItem
 
 
 @pytest.mark.asyncio
@@ -88,9 +88,11 @@ async def test_outbox_pattern_workflow(
     integration_cleanup_sample_data,
 ):
     """Test that outbox pattern works correctly for event publishing."""
-    from catalog_service.db.outbox import OutboxRepository
-    from mtcg_events.envelope import EventEnvelope
     from datetime import UTC, datetime
+
+    from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     # Create a test event
     event = EventEnvelope(
@@ -201,9 +203,11 @@ async def test_outbox_retry_mechanism(
     integration_cleanup_sample_data,
 ):
     """Test that failed publishes are retried and marked correctly."""
-    from catalog_service.db.outbox import OutboxRepository
-    from mtcg_events.envelope import EventEnvelope
     from datetime import UTC, datetime
+
+    from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     event_id = uuid.uuid4()
     event = EventEnvelope(
@@ -328,9 +332,11 @@ async def test_multiple_outbox_events_isolation(
     integration_cleanup_sample_data,
 ):
     """Test that outbox events are properly isolated by service_name."""
-    from catalog_service.db.outbox import OutboxRepository
-    from mtcg_events.envelope import EventEnvelope
     from datetime import UTC, datetime
+
+    from mtcg_events.envelope import EventEnvelope
+
+    from catalog_service.db.outbox import OutboxRepository
 
     # Create events for catalog service
     catalog_events = []

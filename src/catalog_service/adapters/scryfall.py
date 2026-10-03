@@ -5,7 +5,7 @@ Scryfall API documentation: https://scryfall.com/docs/api
 
 import asyncio
 import logging
-from datetime import UTC, date, datetime
+from datetime import datetime
 from typing import Any
 
 import httpx

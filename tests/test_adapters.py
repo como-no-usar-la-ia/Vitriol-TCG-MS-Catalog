@@ -1,10 +1,11 @@
 """Tests for Scryfall adapter."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from catalog_service.adapters.base import CatalogCardData
-from catalog_service.adapters.scryfall import ScryfallAdapter, ScryfallClient, ScryfallAPIError
+from catalog_service.adapters.scryfall import ScryfallAdapter, ScryfallAPIError, ScryfallClient
 
 
 class TestScryfallAdapter:

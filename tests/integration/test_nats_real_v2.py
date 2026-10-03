@@ -16,24 +16,21 @@ import asyncio
 import json
 import os
 import uuid
-from datetime import UTC, datetime, date
-from unittest.mock import AsyncMock
+from datetime import UTC, date, datetime
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
-from nats.js.api import StreamConfig, ConsumerConfig
+from mtcg_common_tests import get_stream_message_count
+from mtcg_events.events.catalog import ResolvedCardInfo
+from mtcg_nats_common.client import BaseNatsService
 from sqlalchemy import text
 
-from unittest.mock import Mock
-
+from catalog_service.db.models import CatalogItem, Game
+from catalog_service.db.outbox import OutboxRepository, ProcessedEventRepository
 from catalog_service.nats.handlers import IngestAcceptedHandler
 from catalog_service.nats.publisher import OutboxRelay
-from catalog_service.db.outbox import OutboxRepository, ProcessedEventRepository
-from catalog_service.db.models import Game, CatalogItem
 from catalog_service.services.resolution import ResolutionResult
-from mtcg_events.events.catalog import ResolvedCardInfo
-from mtcg_common_tests import get_stream_message_count
-from mtcg_nats_common.client import BaseNatsService
 
 # Mark all tests in this module as integration tests
 pytestmark = pytest.mark.integration

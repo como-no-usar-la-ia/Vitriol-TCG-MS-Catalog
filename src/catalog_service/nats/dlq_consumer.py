@@ -6,12 +6,10 @@ Monitors messages that failed after max_deliver retries.
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
-
-from nats.js import JetStreamContext
-from nats.js.api import ConsumerConfig, AckPolicy, DeliverPolicy
 
 from mtcg_events.events.ingest import IngestAcceptedEvent
+from nats.js import JetStreamContext
+from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +85,7 @@ class DLQConsumer:
                     if not self._running:
                         break
                     await self._process_message(msg)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # No messages - verify we should still be running
                 if not self._running:
                     break

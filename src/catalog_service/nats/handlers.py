@@ -251,15 +251,14 @@ class IngestAcceptedHandler:
             ingestion_repo: Ingestion repository
             session: Database session for periodic commits
         """
-        import asyncio
 
         # Configuration
-        MAX_QUEUE_SIZE = 100  # Maximum pending items in queue
-        WORKER_COUNT = CONCURRENCY_LIMIT  # Number of concurrent workers
-        COMMIT_CHUNK_SIZE = 50  # Commit every N items
+        max_queue_size = 100  # Maximum pending items in queue
+        worker_count = CONCURRENCY_LIMIT  # Number of concurrent workers
+        commit_chunk_size = 50  # Commit every N items
 
         # Create bounded queue and shutdown signal
-        queue = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
+        queue = asyncio.Queue(maxsize=max_queue_size)
         shutdown_event = asyncio.Event()  # Signal for explicit shutdown
         processed_count = 0  # Counter for periodic commits
         worker_exceptions = []  # Capture worker exceptions
@@ -272,7 +271,7 @@ class IngestAcceptedHandler:
                         break
                     await queue.put(item)
                 # Signal end of work with sentinels (not shutdown_event)
-                for _ in range(WORKER_COUNT):
+                for _ in range(worker_count):
                     await queue.put(None)
             except Exception as e:
                 logger.exception(f"Producer error: {e}")
@@ -311,7 +310,7 @@ class IngestAcceptedHandler:
                         processed_count += 1
 
                         # Periodic commit every CHUNK_SIZE items
-                        if processed_count % COMMIT_CHUNK_SIZE == 0:
+                        if processed_count % commit_chunk_size == 0:
                             await session.commit()
                             logger.info(
                                 f"Committed {processed_count}/{len(items)} items "
@@ -325,7 +324,7 @@ class IngestAcceptedHandler:
                         # Always call task_done() for each item we got from queue
                         queue.task_done()
 
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # Timeout on queue.get - check if we should exit due to cancellation
                     if shutdown_event.is_set():
                         break
@@ -336,7 +335,7 @@ class IngestAcceptedHandler:
         producer_task = asyncio.create_task(producer())
         worker_tasks = [
             asyncio.create_task(worker(i))
-            for i in range(WORKER_COUNT)
+            for i in range(worker_count)
         ]
 
         # Wait for producer
@@ -351,7 +350,7 @@ class IngestAcceptedHandler:
         # Wait for queue with timeout
         try:
             await asyncio.wait_for(queue.join(), timeout=300)  # 5 minute timeout
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.error("Queue processing timed out after 5 minutes")
             shutdown_event.set()  # Signal shutdown
             for task in worker_tasks:
@@ -369,6 +368,6 @@ class IngestAcceptedHandler:
             raise RuntimeError(f"Worker errors: {worker_exceptions}")
 
         # Final commit for any remaining items
-        if processed_count % COMMIT_CHUNK_SIZE != 0:
+        if processed_count % commit_chunk_size != 0:
             await session.commit()
             logger.info(f"Final commit: {processed_count} items for batch {batch_id}")

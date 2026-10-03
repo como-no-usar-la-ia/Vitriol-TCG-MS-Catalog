@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_service.db.ingestion import IngestionRepository
 
-
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _make_session() -> MagicMock:

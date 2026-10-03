@@ -17,19 +17,20 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-# Import shared models from mtcg_common
-from mtcg_common.db.models import Base, OutboxEvent, ProcessedEvent, OutboxPoison
 from mtcg_common.db.catalog import (
-    Game,
-    GameFormat,
     CatalogItem,
     CatalogItemExternalId,
+    Game,
+    GameFormat,
 )
+
+# Import shared models from mtcg_common
+from mtcg_common.db.models import Base, OutboxEvent, OutboxPoison, ProcessedEvent
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
 def utc_now() -> datetime:

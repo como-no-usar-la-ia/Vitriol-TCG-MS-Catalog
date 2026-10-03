@@ -3,11 +3,11 @@
 import asyncio
 import logging
 
+from mtcg_common.metrics import NATSMessageTracker
 from nats.js import JetStreamContext
-from nats.js.api import ConsumerConfig, AckPolicy, DeliverPolicy
+from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
 from catalog_service.nats.handlers import IngestAcceptedHandler
-from mtcg_common.metrics import NATSMessageTracker
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ class IngestAcceptedConsumer:
                 # Small pause to prevent tight CPU loop if fetch returns empty
                 if not messages:
                     await asyncio.sleep(0.05)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # No messages - verify we should still be running
                 if not self._running:
                     break

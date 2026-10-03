@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from catalog_service.adapters.base import CatalogCardData
-from catalog_service.db.models import CatalogItem, CatalogItemExternalId
+from catalog_service.db.models import CatalogItem
 from catalog_service.db.repository import CatalogRepository
 
 

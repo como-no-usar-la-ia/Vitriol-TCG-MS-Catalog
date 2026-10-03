@@ -12,14 +12,9 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 from nats.aio.client import Client as NATSClient
-from nats.js import JetStreamContext
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
-
-from catalog_service.config import Settings
-from catalog_service.db.models import Base
-
 
 # Integration test database URL (can be overridden via env var)
 TEST_DATABASE_URL = os.environ.get(
@@ -46,10 +41,7 @@ async def integration_engine():
     """
     # Use postgresql+asyncpg driver directly instead of relying on URL prefix
     # This avoids the psycopg2 vs psycopg conflict in asyncpg 0.29.0
-    from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.ext.asyncio import AsyncEngine
-    import sqlalchemy
-    from sqlalchemy.dialects.postgresql import asyncpg
 
     # Get the base URL without the driver prefix
     base_url = TEST_DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")

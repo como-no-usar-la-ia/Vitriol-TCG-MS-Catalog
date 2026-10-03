@@ -5,9 +5,9 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from mtcg_events.events.ingest import IngestAcceptedEvent
 
 from catalog_service.nats.handlers import IngestAcceptedHandler
-from mtcg_events.events.ingest import IngestAcceptedEvent
 
 
 @pytest.fixture

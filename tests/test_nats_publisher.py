@@ -347,7 +347,7 @@ class TestOutboxRelay:
             # Wait for completion
             try:
                 await asyncio.wait_for(start_task, timeout=0.5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 start_task.cancel()
                 try:
                     await start_task

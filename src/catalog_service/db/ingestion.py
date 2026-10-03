@@ -79,6 +79,7 @@ class IngestionRepository:
     ) -> None:
         """Mark item as resolved."""
         from ingest_service.db.models import IngestionItem as IngestionItemModel
+
         from catalog_service.db.models import utc_now
 
         await self._session.execute(
@@ -100,6 +101,7 @@ class IngestionRepository:
     ) -> None:
         """Mark item as unresolved (ambiguous)."""
         from ingest_service.db.models import IngestionItem as IngestionItemModel
+
         from catalog_service.db.models import utc_now
 
         await self._session.execute(
@@ -121,6 +123,7 @@ class IngestionRepository:
     ) -> None:
         """Mark item as failed."""
         from ingest_service.db.models import IngestionItem as IngestionItemModel
+
         from catalog_service.db.models import utc_now
 
         await self._session.execute(

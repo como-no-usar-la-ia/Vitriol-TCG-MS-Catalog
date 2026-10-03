@@ -16,14 +16,13 @@ import json
 import logging
 import re
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fix_lairen_accents import fix_text as _fix_accents
-
 import requests
 from bs4 import BeautifulSoup
+from fix_lairen_accents import fix_text as _fix_accents
 
 logging.basicConfig(
     level=logging.INFO,
@@ -421,7 +420,7 @@ def scrape_metalairen(url: str = "https://metalairen.com.ar") -> list[dict[str, 
         # If data is already in the expected format (from self.__next_f)
         if "cards" in next_data:
             raw_cards = next_data["cards"]
-            logger.info(f"Found cards directly in data")
+            logger.info("Found cards directly in data")
         else:
             # Try traditional pageProps structure
             page_props = next_data.get("props", {}).get("pageProps", {})
@@ -501,12 +500,11 @@ def save_cards(cards: list[dict[str, Any]], output_path: Path) -> None:
         cards: List of normalized cards
         output_path: Path to output JSON file
     """
-    from datetime import datetime, timezone
 
     output_data = {
         "metadata": {
             "source": "metalairen.com.ar",
-            "scraped_at": datetime.now(timezone.utc).isoformat(),
+            "scraped_at": datetime.now(UTC).isoformat(),
             "card_count": len(cards),
             "version": "1.0.0",
         },
